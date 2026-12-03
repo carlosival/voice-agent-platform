@@ -1,10 +1,10 @@
 import asyncio
-from typing import Optional
+from typing import Optional, Dict, Any
 from httpx import AsyncClient
 from workflows.utils.memory import IMemory
-from workflows.utils.tools import Tool
+from workflows.utils.tools import ToolDefinition
 from workflows.utils.tools.tool_types import ToolCallChunk, ToolResult
-from workflows.utils.tools.tool_executor import execute_tool
+from workflows.utils.tools import execute_tool
 from workflows.utils.context.message_context_builder import build_chat_messages
 from smolagents.models import get_tool_json_schema
 from ..utils import call_llm_stream_openai
@@ -91,14 +91,14 @@ def is_sentence_boundary(buffer: str, min_chars: int = 25) -> bool:
 async def post_tool_call(
     mapped_calls: list[ToolCallChunk],
     results: list[ToolResult],
-    *,
-    memory: IMemory,
-    tracing_data
+    tool_exec_context: Dict[str, Any]
 ) -> list[(ToolCallChunk, ToolResult)] | EndOfStream | None:
 
     logger.info(f"list of ToolChunks: {mapped_calls}")
     logger.info(f"list of Results: {results}")
-
+    memory = tool_exec_context.get("runtime",{}).get("memory")
+    tracing_data = tool_exec_context.get("runtime",{}).get("tracing_data")
+    
     # Add tools calls and results to message history
     await memory.add_tools_calls(mapped_calls)
     await memory.add_tools_results(results)
@@ -117,7 +117,7 @@ async def post_tool_call(
 async def call_llm_stream_openai_worker(
     text: str,
     memory: IMemory, # The last message is the user input already included in memory
-    tools: dict[str, Tool] = None,
+    tools: dict[str, ToolDefinition] = None,
     http_client: Optional[AsyncClient] = None,
     tracing_data: Optional[dict] = None, # {"tracer": tracer, "parent_span": turn_span}
     model: Optional[str] = None,
@@ -298,17 +298,20 @@ async def call_llm_stream_openai_worker(
                                 *(
                                     execute_tool(
                                         tc,
-                                        tools,
-                                        tracing_data=tracing_data,
+                                        tool_exec_context={
+                                            "runtime":{
+                                              "tracing_data": tracing_data,
+                                              "allowed_tools": tools 
+                                              }}
+                                        
                                     )
                                     for tc in mapped_calls
                                 )
                             )
 
-                            # Owns tools postprocessing according to bussiness logic, history updates, result,
-                            # Semantic Layer Ontological Layer
+                            # tools post execution should validates result bussiness logic, Semantic Layer, Ontological Layer, update history, 
                             # return signals
-                            signal = await post_tool_call(mapped_calls, results, memory=memory, tracing_data=tracing_data)
+                            signal = await post_tool_call(mapped_calls, results, tool_exec_context={'runtime':{'memory':memory, 'tracing_data':tracing_data}})
 
                             # Exactly one component owns signal delivery.
                             if signal is not None:

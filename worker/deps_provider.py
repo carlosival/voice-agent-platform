@@ -2,7 +2,7 @@ from yaafpy import ExecContext
 from src.peer import PeerDependencies, PeerSession
 from src.pipelines.audio_pipeline import audio_pipeline
 from src.utils import schema_to_dict
-from workflows.utils.tools import EndConversationTool
+from workflows.utils.tools import ToolDefinition
 from workflows.utils.memory import InMemoryMemory
 from workflows.utils.observavility import get_tracer
 from workflows.utils.context.prompts.prompt_render import render_prompt
@@ -39,7 +39,6 @@ trace_providder = setup_tracing()
 
 http_client = AsyncClient(timeout=60.0)
 tracer = get_tracer()
-TOOL_CLASSES = {'end_conversation': EndConversationTool}
 
 
 class DepProvider:
@@ -88,19 +87,19 @@ class DepProvider:
             }  
 
 
-        # 2. Load Tools
+        # 2. Load Tools as ToolDefinitions
         tools_registry = {}
         tool_configs = agent_config.get("tools",{})
         
         for key, spec in tool_configs.items():
-            cls = TOOL_CLASSES.get(key)
-            if cls is None:
-                raise AgentConfigError(f"No implementation for tool: {key}")
             
-            # Inject public_key_id in all configurations is essential for vault to form the path and finds the keys
-            cfg = copy.deepcopy(spec.get("config", {}))
-            cfg["pk_id"] = pk_id
-            tools_registry[key] = cls(cfg)
+            tools_registry[key] = ToolDefinition(
+                                    key, 
+                                    spec["description"],
+                                    spec["parameters"],
+                                    spec["output_schema"],
+                                    spec["config"]
+                                    )
 
         # 3. Load Prompts
         system_prompt = render_prompt(agent_config["prompt"]["template"], agent_config["state"]["value"], agent_config["input"])

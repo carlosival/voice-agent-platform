@@ -1,6 +1,7 @@
 {
   "title": "Agent Schema",
   "type": "object",
+  "description": "Agent's Definition",
   "properties": {
     "meta": {
       "type": "object",
@@ -208,7 +209,7 @@
           "$ref": "https://json-schema.org/draft/2020-12/schema"
         },
         "output_schema": {
-          "$comment": "Should be use to validate tool execution", 
+          "$comment": "Should be use to validate execution result", 
           "$ref": "https://json-schema.org/draft/2020-12/schema"
         },
         "config": {

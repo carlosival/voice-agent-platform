@@ -131,10 +131,9 @@ def build_agent_config(assoc) -> dict[str, Any]:
         tools[tool.name] = {
             "id": str(tool.id),
             "description": tool.description,
-            "provider": tool.provider,
             "parameters": copy.deepcopy(tool.input_schema),
             "output_schema": copy.deepcopy(tool.output_schema) or {},
-            "config": config,  # runtime settings, never sent to the LLM
+            "config": config,  # runtime and settings, never sent to the LLM
         }
 
 

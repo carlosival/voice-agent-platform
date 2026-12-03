@@ -1,7 +1,7 @@
 from typing import Dict, AsyncGenerator
 from .workers import call_llm_stream_openai_worker, get_llm_provider_worker, get_provider_url, extract_state_updates
 from workflows.signals import SignalFrame, WarmUp, AskUserStillThere, EndOfStream, StartSpeaking, EndOfSentences
-from workflows.utils.tools import Tool
+from workflows.utils.tools import ToolDefinition
 from workflows.utils.context.prompts.prompt_render import render_prompt
 from opentelemetry.trace import Span, Status, StatusCode, set_span_in_context
 from yaafpy.types import ExecContext
@@ -37,7 +37,7 @@ async def llm_stream(
     sentence_queue = None  # ← initialize to None, not unbound
     http_client:     httpx.AsyncClient = ctx.shared_data["resources"]["http_client"]
     message_history: InMemoryMemory = ctx.shared_data["message_history"]
-    tools: dict[str, Tool] = ctx.shared_data.get("tools", {}) # Dict[str, Tool] smolagent
+    tools: dict[str, ToolDefinition] = ctx.shared_data.get("tools", {}) 
     system_prompt = ctx.shared_data.get("system_prompt", "")
     prompt_template = ctx.shared_data.get("prompt",{}).get("template", "")
     prompt_input = ctx.shared_data.get("prompt",{}).get("input", "")

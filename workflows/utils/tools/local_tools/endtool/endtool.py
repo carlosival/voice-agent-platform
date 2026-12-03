@@ -17,11 +17,17 @@ class EndConversationTool(Tool):
         }
     }
     output_type = "any"
-
-    def __init__(self, config: dict | None = None, **kwargs):
+    
+    def __init__(
+        self,
+        config: dict | None = None,
+        runtime: dict | None = None,
+        **kwargs,
+    ):
         super().__init__(**kwargs)
+
         self._cfg = config or {}
-        
+        self._runtime = runtime or {}
 
     def forward(self, confirm: str | None = "true") -> Any:
         # None (omitted by the LLM) means "yes"; otherwise only explicit yes-values end the call

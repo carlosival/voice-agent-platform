@@ -143,8 +143,6 @@ class Tool(Base):
 
     description: Mapped[str] = mapped_column(Text, nullable=False)
 
-    provider: Mapped[str] = mapped_column(String(100), nullable=False, server_default=text("custom"))
-
     input_schema: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
 
     output_schema: Mapped[dict] = mapped_column(JSONB, nullable=True, server_default=text("'{}'::jsonb"))
