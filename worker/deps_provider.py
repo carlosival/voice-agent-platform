@@ -94,12 +94,13 @@ class DepProvider:
         for key, spec in tool_configs.items():
             
             tools_registry[key] = ToolDefinition(
-                                    key, 
-                                    spec["description"],
-                                    spec["parameters"],
-                                    spec["output_schema"],
-                                    spec["config"]
-                                    )
+                    id=spec.get("id", key),
+                    name=key,
+                    description=spec["description"],
+                    parameters=spec["parameters"],
+                    output_schema=spec["output_schema"],
+                    config=spec.get("config", {}),
+            )
 
         # 3. Load Prompts
         system_prompt = render_prompt(agent_config["prompt"]["template"], agent_config["state"]["value"], agent_config["input"])

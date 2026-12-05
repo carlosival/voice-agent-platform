@@ -4,7 +4,7 @@ MAX_UTTERANCE_LEN = 1000 # 1000frames * 20ms = 20min; Hold the max length of the
 QUEUE_BACKPRESSURE_MAXSIZE = 10
 
 # Tunable thresholds in real time
-START_SECS   = 0.2   # confirmed speech after this long
+START_SECS   = 0.3   # confirmed speech after this long
 CONFIRM_TURN_SEC = 0.2   # Explore turn detection
 STOP_SECS    = 0.6   # confirmed absolute silence after this long
 FRAME_SECS   = 0.032 

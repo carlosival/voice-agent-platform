@@ -22,6 +22,7 @@ class LLMStreamAttributes:
     FINISH_REASON = "llm.stream.finish_reason"
     INTERRUPTED = "llm.stream.interrupted"
     BASE_URL_HOST = "llm.stream.base_url_host"
+    TOTAL_DURATION_MS = "llm.stream.total_duration"
 
 # Keys accepted by client.chat.completions.create(), beyond model/messages/tools/stream
 # which are already handled explicitly above.
@@ -157,11 +158,28 @@ async def call_llm_stream_openai(
 
     ttft_ms: float | None = None
 
+    
+    first_chunk_at = None
+    first_token_at = None
+    finished_at = None
+
     try:
-        t0 = time.perf_counter()
+        request_started = time.perf_counter()
+
+        logger.info(
+            "[LLM Provider] Sending request model=%s host=%s",
+            model,
+            urlparse(provider_url).hostname
+        )
+
         async with await client.chat.completions.create(**kwargs) as stream:
             async for chunk in stream:
                 logger.debug(f"[raw_chunk] got chunk: {chunk}")  
+
+                # First chunk received from provider
+                if first_chunk_at is None:
+                    first_chunk_at = time.perf_counter()
+
                 choice = chunk.choices[0]
                 delta = choice.delta
                 finish_reason = choice.finish_reason
@@ -174,7 +192,21 @@ async def call_llm_stream_openai(
                 tool_calls = getattr(delta, "tool_calls", None) or []
 
                 if token:
-                    # Analize here if str token are from other types like code_block or struct_output, reasoning, etc
+                   
+                    
+                    if first_token_at is None:
+                        first_token_at = time.perf_counter()
+                        ttft_ms = (
+                            first_token_at - request_started
+                        ) * 1000
+                        span.set_attribute(
+                            LLMStreamAttributes.TTFT_MS,
+                            ttft_ms
+                        )
+                        logger.info(f"{LLMStreamAttributes.TTFT_MS}: {ttft_ms}")
+                    
+                     # Analize here if str token are from other types like code_block or struct_output, reasoning, etc
+
                     accumulated_text += token    
                     yield {"event": "token", "data": token}
 
@@ -226,7 +258,20 @@ async def call_llm_stream_openai(
 
                     yield {"event": "finish", "data": finish_reason}
         
-        
+        # Record metrics after stream completion
+        ended_at = time.perf_counter()
+        span.set_attribute(
+        LLMStreamAttributes.TOTAL_DURATION_MS,
+        (ended_at - request_started) * 1000
+    )
+
+    except asyncio.TimeoutError:
+        logger.error(f"Error calling LLM Timeout Error: {e}")
+        failed = True
+        span.record_exception(e)
+        span.set_status(Status(StatusCode.ERROR, str(e)))
+        yield {"event": "error", "data": str(e)} 
+
     except (asyncio.CancelledError, GeneratorExit):
         # User barged in (task cancelled) or the consumer stopped iterating.
         logger.info("[LLM Engine] Stream cut short by user barge-in.")

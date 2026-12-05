@@ -4,9 +4,8 @@ from httpx import AsyncClient
 from workflows.utils.memory import IMemory
 from workflows.utils.tools import ToolDefinition
 from workflows.utils.tools.tool_types import ToolCallChunk, ToolResult
-from workflows.utils.tools import execute_tool
+from workflows.utils.tools import execute_tool, to_openai_tools, normalize_tool_result
 from workflows.utils.context.message_context_builder import build_chat_messages
-from smolagents.models import get_tool_json_schema
 from ..utils import call_llm_stream_openai
 from workflows.steps.llm.types import LLMEvent
 from workflows.signals import EndOfStream
@@ -101,7 +100,24 @@ async def post_tool_call(
     
     # Add tools calls and results to message history
     await memory.add_tools_calls(mapped_calls)
-    await memory.add_tools_results(results)
+    
+    # Normalize every result here
+    normalized_results = []
+
+    for result in results:
+        tool_call_id = result["id"]
+
+        if "error" in result:
+            content = f"Tool execution failed: {result['error']}"
+        else:
+            content = normalize_tool_result(result.get("result"))
+
+        normalized_results.append({
+            "id": tool_call_id,
+            "result": content,
+        })
+    
+    await memory.add_tools_results(normalized_results)
     
     if EndOfStream in [type(r.get("result", None)) for r in results]:
         logger.info("[llm_stream] EndOfStream from tool result. Finishing conversation.")
@@ -158,20 +174,46 @@ async def call_llm_stream_openai_worker(
         messages = await build_chat_messages(memory, system_prompt, text)
         
         # Build tools schema safely (Tool Schema depends on the LLM provider) 
-        # Refactor: Refactor to a function tool_schema_builder
+
+        logger.info("Tools registry type: %s", type(tools).__name__)
+
+        for key, tool in tools.items():
+            logger.info(
+                "Tool key=%s | type=%s | name=%r | description=%r | parameters_type=%s",
+                key,
+                type(tool).__name__,
+                getattr(tool, "name", None),
+                getattr(tool, "description", None),
+                type(getattr(tool, "parameters", None)).__name__,
+            )
+
+        
         if tools:
-            tools_schema = [get_tool_json_schema(t) for t in tools.values()]
+            tools_schema = to_openai_tools(tools.values())
             logger.info(f"DEBUG: tools_schema value is {tools_schema}")
         else:
             tools_schema = None
 
+        logger.info("Converted tools schema: %r", tools_schema)
+
+        for index, tool in enumerate(tools_schema):
+            if not isinstance(tool, dict):
+                raise TypeError(
+                    f"Invalid tool schema at index {index}: "
+                    f"expected dict, got {type(tool).__name__}: {tool!r}"
+                )
         
         tool_calls_acc: dict[int, dict] = {}
         full_response = ""
+
+        logger.info("[LLM Worker] ENTERED worker")
+
         try:
+            logger.info("[LLM Worker] Calling provider")
+
             async for event in call_llm_stream_openai(
                 messages=messages, 
-                tools=tools_schema if tools_schema else None, 
+                tools=tools_schema,
                 http_client=http_client, 
                 tracing_data=tracing_data,
                 model=model,
@@ -183,6 +225,12 @@ async def call_llm_stream_openai_worker(
                 event_type = event["event"]
                 data = event["data"]
                 
+                logger.info(
+                "[LLM Worker] Provider event: %s",
+                event.get("event")
+            )
+
+
                 # ─────────────────────────────────────────────
                 # TOKEN STREAM
                 # ─────────────────────────────────────────────
@@ -266,8 +314,6 @@ async def call_llm_stream_openai_worker(
                             full_response += buff_stripe
                             sentence_queue.put_nowait(buff_stripe)
 
-                        sentence_queue.put_nowait(None) # End of Assitant Turn
-
                     elif reason == "length":
                         logger.warning("[llm_stream] Response truncated due to max token limit.")
                         # Consider still flushing buffer / notifying downstream that output was cut off
@@ -309,7 +355,7 @@ async def call_llm_stream_openai_worker(
                                 )
                             )
 
-                            # tools post execution should validates result bussiness logic, Semantic Layer, Ontological Layer, update history, 
+                            # tools post execution should validates result, bussiness logic, Semantic Layer, Ontological Layer, normalize and update history, 
                             # return signals
                             signal = await post_tool_call(mapped_calls, results, tool_exec_context={'runtime':{'memory':memory, 'tracing_data':tracing_data}})
 
@@ -319,6 +365,8 @@ async def call_llm_stream_openai_worker(
 
                         finally:
                             tool_calls_acc.clear()
+
+                    await sentence_queue.put(None)
 
         except asyncio.CancelledError as cancel_error:
             logger.info("[llm_stream] Cancelled by signal.")

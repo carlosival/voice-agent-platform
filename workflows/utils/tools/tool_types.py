@@ -59,7 +59,6 @@ class BaseToolExecutor(Protocol):
    
     async def execute(
         self,
-        tool_def: ToolDefinition,
         args: Dict[str, Any],
         tool_exec_ctx: Dict[str, Any],
     ) -> Any:

@@ -157,7 +157,7 @@ async def vad_gate(source: AsyncGenerator, ctx: ExecContext) -> AsyncGenerator[l
                                     # Record User Start Speaking
                                     if current_turn is not None and current_turn.is_recording():
                                         current_turn.add_event(
-                                            name="user.barge_in",
+                                            name="user.speaking",
                                             attributes={
                                                 "session.id": session_id,
                                                 "vad.ended_turn": turn_count,
@@ -325,8 +325,8 @@ async def vad_gate(source: AsyncGenerator, ctx: ExecContext) -> AsyncGenerator[l
                     consecutive_silence_counter = 0
 
     except asyncio.CancelledError:
-        logger.exception("Cancellation Error", exc_info=1)
-        pass
+        logger.info("VAD gate cancelled")
+        raise
 
     except Exception:
         # Defensive: catch anything from the upstream `source` itself
@@ -343,8 +343,13 @@ async def vad_gate(source: AsyncGenerator, ctx: ExecContext) -> AsyncGenerator[l
 
     finally: 
        
-
-        harvester_task.cancel()
         if current_turn:
             current_turn.set_status(Status(StatusCode.OK))
             current_turn.end()
+
+        if harvester_task is not None:
+            harvester_task.cancel()
+        try:
+            await harvester_task
+        except asyncio.CancelledError:
+            pass

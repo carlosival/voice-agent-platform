@@ -10,9 +10,9 @@ class EndConversationTool(Tool):
     name = "end_conversation"
     description = "Use this tool when you consider the conversation is finished."
     inputs = {
-        "confirm": {
+        "reason": {
             "type": "string",
-            "description": 'Use "true" to confirm closing the chat session, "false" to keep it open.',
+            "description": "Reason for ending the conversation.",
             "nullable": True,
         }
     }
@@ -29,12 +29,12 @@ class EndConversationTool(Tool):
         self._cfg = config or {}
         self._runtime = runtime or {}
 
-    def forward(self, confirm: str | None = "true") -> Any:
+    def forward(self, reason: str | None = None) -> Any:
         # None (omitted by the LLM) means "yes"; otherwise only explicit yes-values end the call
-        value = "true" if confirm is None else str(confirm).strip().lower()
+        logger.info(
+            "[EndConversationTool] Ending conversation. Reason: %s",
+            reason or "Not specified",
+        )
+        return EndOfStream()
 
-        if value in ("true", "1", "yes"):
-            logger.info("[EndConversationTool] Sending EndOfStream signal.")
-            return EndOfStream()
-
-        return "Conversation continuation requested."
+        

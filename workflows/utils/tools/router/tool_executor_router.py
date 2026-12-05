@@ -46,7 +46,8 @@ async def execute_tool(
     tool_definition = allowed_tools.get(tc.name)
     
     logger.info(f"Tool {tc.name} found in allowed tool")
-    if not tool:
+    
+    if not tool_definition:
         return {"id":tc.id, "error": f"Unknown or not allowed tool: {tc.name}"}
 
     # Each tool execution is a separate span under the turn.
@@ -75,27 +76,32 @@ async def execute_tool(
             # Load Tool Executor by Provider
             tool_executor = get_executor(tool_definition.provider)
 
-            result = await loop.run_in_executor(None, lambda: tool_executor.execute(tc, tool_exec_context))
+            result = await tool_executor.execute(tc, tool_exec_context)
+
             
             span.set_attribute(
                 SpanAttributes.OUTPUT_VALUE,
-                str(result) if result is not None else "",
+                str(result) if result is not None else "null",
             )
             
             span.set_status(Status(StatusCode.OK))
             
             logger.info(f"Tool {tc.name} returned result: {result}")
-            return {"id": tc.id, "result": result}
+            
+            return result
         except asyncio.CancelledError as exc:
             span.set_attribute("tool.cancelled", True)
             span.set_status(Status(StatusCode.OK))
-            return {"id": tc.id, "error": str(exc)}
+            raise 
         except Exception as exc:
             span.record_exception(exc)
             span.set_status(
                 Status(StatusCode.ERROR, str(exc))
             )
-            return {"id": tc.id, "error": str(exc)}
+            return {
+                "id": tc.id,
+                "error": str(exc),
+            }
         finally:
             span.set_attribute(
                 "tool.execution.duration_ms",

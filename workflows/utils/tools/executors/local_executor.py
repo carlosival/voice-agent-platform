@@ -27,13 +27,6 @@ class LocalExecutor():
             started_at = time.perf_counter()
             result = await loop.run_in_executor(None, lambda: tool.forward(**args))
             
-            span.set_attribute(
-                SpanAttributes.OUTPUT_VALUE,
-                str(result) if result is not None else "",
-            )
-            
-            
-            
             logger.info(f"Tool {tc.name} returned result: {result}")
             return {"id": tc.id, "result": result}
         except asyncio.CancelledError as exc:

@@ -1,3 +1,7 @@
+'''
+ Responsible of process with workers Frame, Signals, Data.  
+'''
+
 from typing import Dict, AsyncGenerator
 from .workers import call_llm_stream_openai_worker, get_llm_provider_worker, get_provider_url, extract_state_updates
 from workflows.signals import SignalFrame, WarmUp, AskUserStillThere, EndOfStream, StartSpeaking, EndOfSentences
@@ -24,6 +28,23 @@ EXTRACTOR_LLM_PROVIDER = "groq"
 
 if not EXTRACTOR_LLM_KEY:
     raise Exception(f"EXTRACTOR_LLM_KEY not set")
+
+
+def on_llm_task_done(task: asyncio.Task):
+    if task.cancelled():
+        logger.warning("[LLM Task] Cancelled")
+        return
+
+    exc = task.exception()
+
+    if exc:
+        logger.error(
+            "[LLM Task] Failed: %s",
+            exc,
+            exc_info=exc
+        )
+    else:
+        logger.info("[LLM Task] Completed successfully")
 
 async def llm_stream(
     source: AsyncGenerator,
@@ -144,137 +165,171 @@ async def llm_stream(
                 
                 
                 
-                    span_llm_loop = tracer.start_span("llm.tool_loop", context=parent_ctx)
-                    span_llm_loop.set_attribute(SpanAttributes.INPUT_VALUE, item)
-                    # The extra function to call for a llm provider bring flexibility at runtime
+                span_llm_loop = tracer.start_span("llm.tool_loop", context=parent_ctx)
+                span_llm_loop.set_attribute(SpanAttributes.INPUT_VALUE, item)
+                # The extra function to call for a llm provider bring flexibility at runtime
+                
+                # It allows to add new providers it one is down 
+                if state: 
+                    # is a dinamic prompt recalculate the template with the current_state
+                    system_prompt = render_prompt(prompt_template, state, prompt_input)
+                
+                logger.info("[LLM Stream] Creating LLM worker task")
+
+                current_task = asyncio.create_task(get_llm_provider_worker(provider_name, model)(
+                                            text=item,
+                                            memory=message_history, 
+                                            tools=tools, 
+                                            http_client=http_client,
+                                            tracing_data={"tracer": tracer, "parent_span": span_llm_loop},
+                                            model=model,
+                                            system_prompt=system_prompt,
+                                            provider_url=provider_url,
+                                            api_key=api_key,
+                                            llm_config=llm_config,
+                                            queue=sentence_queue,
+                                            ))
+
+                current_task.add_done_callback(on_llm_task_done)
+                # Consume from queue until None or Interrupted
+
+                IDLE_TIMEOUT = 15.0
+                MAX_IDLE_TIMEOUTS = 2
+
+                idle_timeouts = 0
+
+                while True:
+                    try:
+
+                        logger.info(
+                            "[LLM Consumer] Waiting for queue event. qsize=%d",
+                            sentence_queue.qsize()
+                        )
+
+                        # 1. WAIT WITH TIMEOUT
+                        # If LLM doesn't yield a sentence in 5s, send a placeholder
+                        item_from_queue = await asyncio.wait_for(
+                            sentence_queue.get(), 
+                            timeout=IDLE_TIMEOUT
+                        )
+
+                        logger.info(
+                            "[LLM Consumer] Received event: type=%s qsize=%d",
+                            type(item).__name__,
+                            sentence_queue.qsize()
+                        )
+
+                        # A reset on every received event
+                        idle_timeouts = 0
+
+                        if isinstance(item_from_queue, list): # List of ToolCallChunk and results
+                            
+                            for tool_chunk, result in item_from_queue:
+                                logger.info(f"[llm_stream] Tool call result: {tool_chunk.name} -> {result}")
+
+                            # Call LLM again with tool results included
+                            if current_task and not current_task.done():
+                                current_task.cancel()
+                                await asyncio.gather(current_task, return_exceptions=True)
+                                
+                                # I think is not need to clean the queue here, should be clean
+                                logger.info(f"[llm_stream_sentence_queue] is empty: {sentence_queue.empty()}")
+                            
+                            # The extra function to call for a llm provider bring flexibility at runtime
+                            # It allows to add new providers it one is down or not available  
+
+                            if state: 
+                                # is a dinamic prompt recalculate the template with the current_state
+                                system_prompt = render_prompt(prompt_template, state, prompt_input)
+
+                            current_task = asyncio.create_task(get_llm_provider_worker(provider_name, model)(
+                                            text=item,
+                                            memory=message_history, 
+                                            tools=tools, 
+                                            http_client=http_client,
+                                            tracing_data={"tracer": tracer, "parent_span": span_llm_loop},
+                                            model=model,
+                                            system_prompt=system_prompt,
+                                            provider_url=provider_url,
+                                            api_key=api_key,
+                                            llm_config=llm_config,
+                                            queue=sentence_queue,
+                                            ))
+                            current_task.add_done_callback(on_llm_task_done)
+                            
+                            continue
                     
-                    # It allows to add new providers it one is down 
-                    if state: 
-                        # is a dinamic prompt recalculate the template with the current_state
-                        system_prompt = render_prompt(prompt_template, state, prompt_input)
-                        
-                    current_task = asyncio.create_task(get_llm_provider_worker(provider_name, model)(
-                                                text=item,
-                                                memory=message_history, 
-                                                tools=tools, 
-                                                http_client=http_client,
-                                                tracing_data={"tracer": tracer, "parent_span": span_llm_loop},
-                                                model=model,
-                                                system_prompt=system_prompt,
-                                                provider_url=provider_url,
-                                                api_key=api_key,
-                                                llm_config=llm_config,
-                                                queue=sentence_queue,
-                                                ))
-                    
-                    # Consume from queue until None or Interrupted
-                    while True:
-                        try:
-                            # 1. WAIT WITH TIMEOUT
-                            # If LLM doesn't yield a sentence in 5s, send a placeholder
-                            item_from_queue = await asyncio.wait_for(
-                                sentence_queue.get(), 
-                                timeout=timeout_curr
-                            )
 
-
-                            if isinstance(item_from_queue, list): # List of ToolCallChunk and results
-                                
-                                for tool_chunk, result in item_from_queue:
-                                    logger.info(f"[llm_stream] Tool call result: {tool_chunk.name} -> {result}")
-
-                                # Call LLM again with tool results included
-                                if current_task and not current_task.done():
-                                    current_task.cancel()
-                                    await asyncio.gather(current_task, return_exceptions=True)
-                                    
-                                    # I think is not need to clean the queue here, should be clean
-                                    logger.info(f"[llm_stream_sentence_queue] is empty: {sentence_queue.empty()}")
-                                
-                                # The extra function to call for a llm provider bring flexibility at runtime
-                                # It allows to add new providers it one is down or not available  
-
-                                if state: 
-                                    # is a dinamic prompt recalculate the template with the current_state
-                                    system_prompt = render_prompt(prompt_template, state, prompt_input)
-
-                                current_task = asyncio.create_task(get_llm_provider_worker(provider_name, model)(
-                                                text=item,
-                                                memory=message_history, 
-                                                tools=tools, 
-                                                http_client=http_client,
-                                                tracing_data={"tracer": tracer, "parent_span": span_llm_loop},
-                                                model=model,
-                                                system_prompt=system_prompt,
-                                                provider_url=provider_url,
-                                                api_key=api_key,
-                                                llm_config=llm_config,
-                                                queue=sentence_queue,
-                                                ))
-                                continue
-                        
-
-                            # 2. HANDLE RESULTS
-                            if item_from_queue is None: # Normal finish
-                                await message_history.add_user_message(item)
-                                await message_history.add_ai_message(full_response, None) 
-                                span_llm_loop.set_attribute(SpanAttributes.OUTPUT_VALUE, full_response)
-                                # Add output value to the span with status ok
-                                yield EndOfSentences()
-                                break
-                            
-                            if isinstance(item_from_queue, EndOfStream):
-                                logger.info("[llm_stream] EndOfStream from LLM worker. Finishing conversation.")
-                                # Good bye message
-                                await message_history.add_user_message(item)
-                                await message_history.add_ai_message("Hasta luego", None)
-                                await asyncio.sleep(0.8) # Wait for the TTS to finish and send EndOfStream
-                                span_llm_loop.set_attribute(SpanAttributes.OUTPUT_VALUE, full_response)
-                                yield EndOfStream()
-                                break
-                                
-
-                            if isinstance(item_from_queue, Exception):
-                                logger.info(f"LLM: Exception in worker: {item_from_queue}")
-                                yield "Lo siento, tuve un problema técnico al procesar su pregunta."
-                                break
-
-                            # Refactor Tengo mis dudas sobre este branch si es correcto, Investigar
-                            if isinstance(item_from_queue, asyncio.CancelledError):
-                                logger.info("LLM: Loop cancelled during barge-in.")
-                                # Remove Last user question without reply to prevent history pollution
-                                if message_history.in_memory and message_history.in_memory[-1]['role'] == 'user':
-                                    await message_history.rewind_last_message_x(1)
-                                break
-
-                            
-                            full_response += item_from_queue
-                            yield item_from_queue # It's a real sentence
-
-                        except asyncio.TimeoutError:
-                            
-                            if timeout_curr < timeout_limit:
-                                logger.warning("LLM: Producer slow Thinking...")
-                                yield "Estoy pensando"
-                                timeout_curr += 2.0
-                                # Maybe is good to try another provider or default beside current configured.
-                                # It will add more robustness to the system.
-                                # Refactor: Add a fallback provider mechanism below.
-                                continue
-                            else:
-                                logger.error("LLM: Producer cancelled. Timeout.")
-                                yield "Lo siento, tuve un problema técnico al procesar su pregunta."
-                                break
-
-                        except asyncio.CancelledError:
-                            logger.info("LLM: Loop cancelled during barge-in.")
-                            raise
-                        
-                        except Exception as e:
-                            logger.error(f"LLM: Unexpected error in consumer: {e}")
-                            yield "Hubo un error inesperado."
+                        # 2. HANDLE RESULTS
+                        if item_from_queue is None: # Normal finish
+                            await message_history.add_user_message(item)
+                            await message_history.add_ai_message(full_response, None) 
+                            span_llm_loop.set_attribute(SpanAttributes.OUTPUT_VALUE, full_response)
+                            # Add output value to the span with status ok
+                            yield EndOfSentences()
                             break
+                        
+                        if isinstance(item_from_queue, EndOfStream):
+                            logger.info("[llm_stream] EndOfStream from LLM worker. Finishing conversation.")
+                            # Good bye message
+                            await message_history.add_user_message(item)
+                            await message_history.add_ai_message("Hasta luego", None)
+                            await asyncio.sleep(0.8) # Wait for the TTS to finish and send EndOfStream
+                            span_llm_loop.set_attribute(SpanAttributes.OUTPUT_VALUE, full_response)
+                            yield EndOfStream()
+                            break
+                            
+
+                        if isinstance(item_from_queue, Exception):
+                            logger.info(f"LLM: Exception in worker: {item_from_queue}")
+                            yield "Lo siento, tuve un problema técnico al procesar su pregunta."
+                            break
+
+                        # Refactor Tengo mis dudas sobre este branch si es correcto, Investigar
+                        if isinstance(item_from_queue, asyncio.CancelledError):
+                            logger.info("LLM: Loop cancelled during barge-in.")
+                            # Remove Last user question without reply to prevent history pollution
+                            if message_history.in_memory and message_history.in_memory[-1]['role'] == 'user':
+                                await message_history.rewind_last_message_x(1)
+                            break
+
+                        
+                        full_response += item_from_queue
+                        yield item_from_queue # It's a real sentence
+
+                    except asyncio.TimeoutError:
+                        
+                            idle_timeouts += 1
+
+                            if idle_timeouts <= MAX_IDLE_TIMEOUTS:
+                                logger.warning(
+                                    "LLM is still processing. idle_timeouts=%s",
+                                    idle_timeouts
+                                )
+                                yield "Sigo trabajando en ello."
+                                continue
+
+                            logger.error("LLM idle timeout exceeded")
+
+                            if current_task and not current_task.done():
+                                current_task.cancel()
+                                await asyncio.gather(
+                                    current_task,
+                                    return_exceptions=True
+                                )
+
+                            yield "Lo siento, tuve un problema técnico."
+                            break
+
+                    except asyncio.CancelledError:
+                        logger.info("LLM: Loop cancelled during barge-in.")
+                        raise
                     
+                    except Exception as e:
+                        logger.error(f"LLM: Unexpected error in consumer: {e}")
+                        yield "Hubo un error inesperado."
+                        break
+                
     except asyncio.CancelledError:
         logger.info("LLM: Producer cancelled.")
         raise  # let it propagate cleanly
@@ -284,8 +339,10 @@ async def llm_stream(
         logger.exception("LLM: Unexpected error in producer")
         yield "Hubo un error inesperado."
     finally:
-        span_llm_loop.end()
-        span_llm_extraction.end()
+        if span_llm_loop:
+            span_llm_loop.end()
+        if span_llm_extraction:    
+            span_llm_extraction.end()
         # Cleanup task if it was orphaned by an error or cancellation
         if current_task and not current_task.done():
             current_task.cancel()
