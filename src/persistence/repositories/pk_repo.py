@@ -10,6 +10,23 @@ class PKRepository:
     def __init__(self, db: AsyncSession):
         self.db = db
 
+    async def create_public_key(pk: UserPublicKey):
+        try:
+            self.db.add(pk)
+            await self.db.flush()
+
+            logger.info("Created public key id=%s", pk.id)
+
+            return pk
+
+        except IntegrityError:
+            logger.exception("Integrity error creating public key")
+            raise
+
+        except SQLAlchemyError:
+            logger.exception("Database error creating public key")
+            raise
+
 
     async def check_pk(self, pk: str, client_origin: str) -> Optional[UserPublicKey]:
         try:
@@ -24,8 +41,8 @@ class PKRepository:
                         UserAgentAssociation.allowed_domains.contains([client_origin]),
                     )
                 )
-                result = await self.db.execute(stmt)          # ← await here
-                public_key_record = result.scalars().one_or_none()  # ← then unwrap
+                result = await self.db.execute(stmt)          
+                public_key_record = result.scalars().one_or_none()  
 
                 return public_key_record
         except Exception as e:

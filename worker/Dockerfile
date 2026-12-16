@@ -28,6 +28,7 @@ COPY src/services/ ./src/services/
 COPY src/peer/ ./src/peer/
 COPY src/pipelines/ ./src/pipelines/ 
 COPY src/utils/ ./src/utils/ 
+COPY src/cli/ ./src/cli/
 COPY workflows/ ./workflows/ 
 
 

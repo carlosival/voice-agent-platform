@@ -3,7 +3,7 @@ from typing import Optional, Tuple
 from sqlalchemy import select, and_
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
-from src.persistence.models import Agent, UserAgentAssociation, PromptVersion, State, AgentToolAssociation
+from src.persistence.models import Agent, UserAgentAssociation, PromptVersion, State, AgentToolAssociation, User
 
 logger = logging.getLogger(__name__)
 
@@ -13,7 +13,8 @@ PROTECTED_KEYS = {"agent_id", "name", "tier", "regions", "allowed_domains"}
 OVERRIDABLE_STATE_ATTRS = {"default_value", "required"}
 OVERRIDABLE_TOOL_ATTRS = {"enabled", "config"}
 
-
+'''
+    Refactor Borrar
 def _deep_merge(base: dict, override: dict) -> dict:
     merged = dict(base)
     for key, value in override.items():
@@ -22,6 +23,7 @@ def _deep_merge(base: dict, override: dict) -> dict:
         else:
             merged[key] = value
     return merged
+'''
 
 class UserRepository:
     def __init__(self, db: AsyncSession):
@@ -70,8 +72,8 @@ class UserRepository:
             This is the config every worker's Deps Provider uses at runtime.
             """
             try:
-                public_key_uuid = uuid.UUID(str(public_key_id))
-                agent_uuid = uuid.UUID(str(agent_id))
+                public_key_uuid = uuid.UUID(str(public_key_id)) # Move str uudi normalization to service layer or application layers
+                agent_uuid = uuid.UUID(str(agent_id)) # Move str uudi normalization to service layer or application layers
             except ValueError:
                 return None
             
@@ -108,6 +110,49 @@ class UserRepository:
         except Exception as e:
             logger.error(f"Error checking user agent authorization: {e}")
             return None
+
+
+    async def create_user(user: User):
+        try:
+            self.db.add(user)
+            await self.db.flush()
+
+            logger.info(
+                "Created user id=%s",
+                user.id,
+            )
+
+            return user
+
+        except IntegrityError:
+            logger.exception(
+                "Integrity error creating user id=%s",
+                user.id,
+            )
+            raise
+
+        except SQLAlchemyError:
+            logger.exception(
+                "Database error creating user",
+                user.id,
+            )
+            raise
+
+    async def bind_user_agent(user_agent_info: UserAgentAssociation):
+        try:
+            self.db.add(user_agent_info)
+            await self.db.commit()
+            await self.db.refresh(user_agent_info)
+            logger.info("Binding User Agent %s", user_agent_info.id)
+            return user_agent_info
+        except IntegrityError:
+            await self.db.rollback()
+            logger.exception("Integrity error while creating agent %s", user_agent_info.id)
+            raise
+        except Exception:
+            await self.db.rollback()
+            logger.exception("Unexpected error while creating tool")
+            raise
 
 # ── CLI TEST ─────────────────────────────────────────────────────────
 # docker exec -it -e PUBLIC_KEY_ID="1596842f-d9d5-472d-a504-b1c9fed5a34e" -e AGENT_ID="79e023fe-9a79-4f8c-bd55-3a9603c1af1b" gateway python3 -m src.persistence.repositories.user_repo 

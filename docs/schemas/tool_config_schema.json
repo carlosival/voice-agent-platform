@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Configuration Tool Configuration",
+  "description": "Tool Configuration",
+  "type": "object",
+  "properties": {
+    "provider": {
+      "type": "string",
+      "description": "Tool Execution Provider, Composio, Local Runtime, etc"
+    },
+    "slug": {
+      "type": "string",
+      "description": "Tool Identification in the Execution Runtime"
+    }
+    
+  },
+  "additionalProperties": true,
+  "required": [
+    "provider",
+    "slug"
+  ]
+}

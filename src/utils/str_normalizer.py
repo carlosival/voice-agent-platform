@@ -1,3 +1,5 @@
+import uuid
+
 def clean_data(data):
     '''
         data: data = {
@@ -33,3 +35,7 @@ def clean_data(data):
         }
 
     return data
+
+
+def _to_uuid(self, value: Union[str, uuid.UUID]) -> uuid.UUID:
+    return value if isinstance(value, uuid.UUID) else uuid.UUID(value)

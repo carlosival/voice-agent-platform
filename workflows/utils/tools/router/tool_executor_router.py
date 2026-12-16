@@ -20,10 +20,17 @@ def get_executor(provider:str)-> Optional[BaseToolExecutor]:
 
     executors = {
         "local": LocalExecutor,
-        "composio ": ComposioExecutor,
+        "composio": ComposioExecutor,
     }
 
-    return executors[provider]
+    executor = executors.get(provider.strip().lower())
+
+    if executor is None:
+        raise ValueError(
+            f"Unsupported tool provider: {provider}"
+        )
+
+    return executor
 
 
 # Registry: name → async callable
@@ -66,8 +73,6 @@ async def execute_tool(
             args = json.loads(tc.arguments) if tc.arguments.strip() else {}
             logger.info(f"Executing tool {tc.name} with arguments {args}")
             
-            # smolagents Tool.forward() is synchronous – run in executor so the
-            # async contract of execute_tool is preserved without blocking the loop.
             span.set_attribute(SpanAttributes.TOOL_PARAMETERS, args)
             
             loop = asyncio.get_event_loop()
@@ -87,7 +92,7 @@ async def execute_tool(
             span.set_status(Status(StatusCode.OK))
             
             logger.info(f"Tool {tc.name} returned result: {result}")
-            
+
             return result
         except asyncio.CancelledError as exc:
             span.set_attribute("tool.cancelled", True)

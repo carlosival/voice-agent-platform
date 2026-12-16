@@ -1,3 +1,103 @@
+import asyncio
+import logging
+import time
+
+from typing import Dict, Any
+
+from ..tool_types import ToolCallChunk, ToolResult
+from ..composio.composio_tool_factory import ComposioToolFactory
+
+logger = logging.getLogger(__name__)
+
+
+class ComposioExecutor:
+
+    @staticmethod
+    async def execute(
+        tc: ToolCallChunk,
+        tool_exec_context: Dict[str, Any],
+    ) -> ToolResult:
+
+        # 1. Get tool definition
+        # 2. Get Composio session information
+        # 3. Load the appropriate tool through ComposioToolFactory
+        # 4. Execute the tool
+        # 5. Normalize the result
+
+
+        started_at = time.perf_counter()
+
+        try:
+            # Parse LLM arguments
+            args = (
+                __import__("json").loads(tc.arguments)
+                if tc.arguments.strip()
+                else {}
+            )
+
+            logger.info(
+                "Executing Composio tool %s with arguments %s",
+                tc.name,
+                args,
+            )
+
+            # Load Composio tool
+            tool = ComposioToolFactory.create(
+                tc.name,
+                tool_exec_context,
+            )
+
+            # Composio SDK execution is synchronous
+            result = await asyncio.to_thread(
+                tool.forward,
+                **args,
+            )
+
+            logger.info(
+                "Composio tool %s completed",
+                tc.name,
+            )
+
+            return ToolResult(
+                id=tc.id,
+                result={
+                    "result_type": result.result_type,
+                    "data": result.data,
+                    "error": result.error,
+                    "log_id": result.log_id,
+                },
+            )
+
+        except asyncio.CancelledError:
+            logger.warning(
+                "Composio tool execution cancelled: %s",
+                tc.name,
+            )
+            raise
+
+        except Exception as exc:
+            logger.exception(
+                "Composio execution failed: %s",
+                tc.name,
+            )
+
+            return ToolResult(
+                id=tc.id,
+                error=str(exc),
+            )
+
+        finally:
+            elapsed = (
+                time.perf_counter() - started_at
+            ) * 1000
+
+            logger.info(
+                "Composio execution duration: %.2f ms",
+                elapsed,
+            )
+
+
+
 import json, time, asyncio
 from typing import TypedDict, Dict, Optional, Any
 from smolagents import Tool, PythonInterpreterTool, FinalAnswerTool
@@ -16,49 +116,82 @@ class ComposioExecutor:
         tc: ToolCallChunk, 
         tool_exec_context: Dict[str, Any] = {}
     )-> ToolResult:
+
+        # 1. Get tool definition
+        # 2. Get Composio session information
+        # 3. Load the appropriate tool through ComposioToolFactory
+        # 4. Execute the tool
+        # 5. Normalize the result
+
         try:
-            composio = tool_exec_context["composio"]
+            tool_exec_context = tool_exec_context or {}
 
-            client = composio["client"]
-
-            # Actual Composio tool slug
-            tool_slug = tool_config["provider_tool_id"]
-
-            # Identity associated with the connected account
-            composio_user_id = composio["user_id"]
-
-            # Resolve account if multiple connections exist
-            toolkit = tool_config["toolkit"]
-
-            connected_account_id = (
-                composio["connected_accounts"].get(toolkit)
-            )
-
+            # 1. Parse arguments
             arguments = json.loads(tc.arguments or "{}")
 
-            result = await asyncio.to_thread(
-                client.tools.execute,
-                tool_slug,
-                user_id=composio_user_id,
-                connected_account_id=connected_account_id,
-                version=tool_config["toolkit_version"],
-                arguments=arguments,
+            if not isinstance(arguments, dict):
+                raise ValueError(
+                    "Tool arguments must be a JSON object"
+                )
+
+            logger.info(
+                "Executing Composio tool: %s | arguments: %s",
+                tc.name,
+                arguments,
             )
 
-            return {
-                "id": tc.id,
-                "result": result,
-            }
-        except asyncio.CancelledError as exc:
-            
-            return {"id": tc.id, "error": str(exc)}
+            # 2. Load the tool through the factory.
+            # The factory resolves the ToolDefinition and
+            # retrieves or lazily creates the Composio session.
+            tool = await ComposioToolFactory.create(
+                name=tc.name,
+                tool_exec_context=tool_exec_context,
+            )
+
+            # 3. Execute the tool.
+            # Assumes ComposioSessionTool.forward() is synchronous.
+            result = await asyncio.to_thread(
+                partial(tool.forward, **arguments)
+            )
+
+            logger.info(
+                "Composio tool %s executed successfully",
+                tc.name,
+            )
+
+            # 4. Build ToolResult
+            tool_result = ToolResult(
+                id=tc.id,
+                result=result,
+            )
+
+            # 5. Normalize result
+            normalized_result = result_normalizer(tool_result)
+
+            return ToolResult(
+                id=tc.id,
+                result=normalized_result,
+            )
+
+        except asyncio.CancelledError:
+            logger.warning(
+                "Composio tool execution cancelled: %s",
+                tc.name,
+            )
+            raise
+
         except Exception as exc:
-            
-            return {"id": tc.id, "error": str(exc)}
+            logger.exception(
+                "Error executing Composio tool: %s",
+                tc.name,
+            )
 
+            return ToolResult(
+                id=tc.id,
+                error=str(exc),
+            )
 
-        
-            
+         
 # Uses this command to test:
 # docker exec -it fastapi python3 utils/tools/executor.py
 # ── Test Helpers ───────────────────────────────────────────────────────────────────

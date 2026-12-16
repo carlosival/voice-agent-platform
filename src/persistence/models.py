@@ -9,6 +9,27 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship 
 
+
+DEFAULT_CONFIG = {
+    "type": "object",
+    "properties": {
+        "provider": {
+            "type": "string",
+            "description": "Tool Execution Provider, Composio, Local Runtime, etc",
+        },
+        "slug": {
+            "type": "string",
+            "description": "Tool Identification in the Execution Runtime",
+        },
+    },
+    "additionalProperties": True,
+    "required": ["provider", "slug"],
+}
+
+# Duplicamos las comillas simples por si el JSON las contiene
+_default_tool_config = json.dumps(DEFAULT_CONFIG).replace("'", "''")
+
+
 class Base(DeclarativeBase):
     pass
 
@@ -60,6 +81,15 @@ class UserAgentAssociation(Base):
     Also stores subscription status or custom tweaks for generic agents."""
     __tablename__ = "user_agent_associations"
 
+    __table_args__ = (
+        # A prompt cannot have duplicate version numbers.
+        UniqueConstraint(
+            "agent_id",
+            "public_key_id",
+            name="uq_agent_id_public_key_id",
+        ),
+    )
+
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4, server_default=text("gen_random_uuid()"),)
     
     public_key_id: Mapped[uuid.UUID] = mapped_column(
@@ -74,7 +104,7 @@ class UserAgentAssociation(Base):
         Optional: If a user wants to override a specific value like { statrategy: new_val, llm_config:{new overrride} prompt_version:{content: newcontent}, etc} 
         Maybe could be other values like initial_greeting, etc for voice agents
     '''
-    custom_config_override: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True, server_default=text("'{}'::jsonb")) # {"business_name": "Acme Corp"}
+    custom_config_override: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True, server_default=text("'{}'::jsonb"))
     
     # Single value — clear billing/compliance boundary
     tier: Mapped[str] = mapped_column(String(50), nullable=False, default="free")
@@ -176,11 +206,11 @@ class AgentToolAssociation(Base):
         server_default=text("true"),
     )
 
-
+    # JSON Schema populate later by custom_config_override in User Agent Association
     config: Mapped[dict] = mapped_column(
         JSONB,
         nullable=False,
-        server_default=text("'{}'::jsonb"),
+        server_default=text(f"'{_default_tool_config}'::jsonb"),
     )
 
     created_at: Mapped[datetime] = mapped_column(
@@ -221,6 +251,29 @@ class Prompt(Base):
 
 class PromptVersion(Base):
     __tablename__ = "prompt_versions"
+
+    __table_args__ = (
+        # A prompt cannot have duplicate version numbers.
+        UniqueConstraint(
+            "prompt_id",
+            "version",
+            name="uq_prompt_versions_prompt_id_version",
+        ),
+
+        # Version numbers must start at 1.
+        CheckConstraint(
+            "version >= 1",
+            name="ck_prompt_versions_version_positive",
+        ),
+
+        # Optional: useful for retrieving the latest version.
+        Index(
+            "ix_prompt_versions_prompt_id_version",
+            "prompt_id",
+            "version",
+        ),
+    )
+
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
