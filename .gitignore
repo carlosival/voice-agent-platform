@@ -19,3 +19,4 @@ venv/
 .venv_agent_fastapi_smol_tools_yaafpy
 .venv_agent_fastapi_smol_tools_yaafpy_openai
 .venv_agent_fastapi_smol_tools_yaafpy_openai_whisper
+docs/examples

@@ -1,42 +1,49 @@
+
 import os
 import asyncio
+import inspect
 import logging
+from typing import Optional
 
 from composio import AsyncComposio
 
 logger = logging.getLogger(__name__)
 
-COMPOSIO_API_KEY = os.getenv("COMPOSIO_API_KEY")
+_client: Optional[AsyncComposio] = None
+_client_lock = asyncio.Lock()
 
 
 def _create_composio_client() -> AsyncComposio:
-    """Build the async Composio client. Fails fast if the API key is missing."""
-    if not COMPOSIO_API_KEY:
+    """Create an AsyncComposio client."""
+    api_key = os.getenv("COMPOSIO_API_KEY")
+
+    if not api_key:
         raise RuntimeError("COMPOSIO_API_KEY must be set.")
 
-    client = AsyncComposio(api_key=COMPOSIO_API_KEY)
+    client = AsyncComposio(api_key=api_key)
+
     logger.info("AsyncComposio client initialized successfully.")
+
     return client
 
 
-# Single shared client instance
-composio_client: AsyncComposio = _create_composio_client()
+async def get_composio_client() -> AsyncComposio:
+    """Return the shared AsyncComposio client, creating it if necessary."""
+    global _client
 
+    async with _client_lock:
+        if _client is None:
+            _client = _create_composio_client()
 
-def get_composio_client() -> AsyncComposio:
-    """Return the shared AsyncComposio client."""
-    return composio_client
+        return _client
 
 
 async def check_composio_connection() -> bool:
-    """
-    Verify the client can actually talk to the Composio API.
-    No asyncio.to_thread needed: AsyncComposio methods are native coroutines.
-    """
+    """Verify connectivity to the Composio API."""
+    client = await get_composio_client()
+
     try:
-        # Use a lightweight read call and await it directly.
-        # Pick one supported by your installed SDK version, e.g.:
-        await composio_client.toolkits.list()   # or connected_accounts.list(), etc.
+        await client.toolkits.list()
 
         logger.info("Composio API connection verified.")
         return True
@@ -45,31 +52,58 @@ async def check_composio_connection() -> bool:
         logger.exception("Failed to reach Composio API")
         raise
 
+
 async def close_composio_client() -> None:
-    """Close the shared client and release its HTTP connections. Safe to call twice."""
+    """Close the shared Composio client and reset its reference."""
     global _client
-    client, _client = _client, None  # reset first so a failed close can't leave a stale client
+
+    async with _client_lock:
+        client = _client
+        _client = None
+
     if client is None:
         return
 
-    # Try the client itself, then the underlying HTTP client (verify names in your SDK version).
-    for target in (client, getattr(client, "client", None)):
+    # Try closing the SDK client first, then its underlying HTTP client.
+    targets = [
+        client,
+        getattr(client, "client", None),
+    ]
+
+    for target in targets:
         if target is None:
             continue
-        for name in ("aclose", "close"):
-            closer = getattr(target, name, None)
-            if callable(closer):
-                try:
-                    result = closer()
-                    if inspect.isawaitable(result):
-                        await result
-                    logger.info("AsyncComposio client closed via %s.%s", type(target).__name__, name)
-                    return
-                except Exception:
-                    logger.exception("Error while closing Composio client")
-                    return
 
-    logger.warning("No close method found on Composio client; nothing to release.")
+        for method_name in ("aclose", "close"):
+            closer = getattr(target, method_name, None)
+
+            if not callable(closer):
+                continue
+
+            try:
+                result = closer()
+
+                if inspect.isawaitable(result):
+                    await result
+
+                logger.info(
+                    "Composio client closed using %s.%s",
+                    type(target).__name__,
+                    method_name,
+                )
+                return
+
+            except Exception:
+                logger.exception(
+                    "Failed to close Composio client using %s.%s",
+                    type(target).__name__,
+                    method_name,
+                )
+                return
+
+    logger.warning(
+        "No supported close method found on Composio client."
+    )
 
 
 if __name__ == "__main__":
@@ -77,4 +111,11 @@ if __name__ == "__main__":
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    asyncio.run(check_composio_connection())
+
+    async def main():
+        try:
+            await check_composio_connection()
+        finally:
+            await close_composio_client()
+
+    asyncio.run(main())

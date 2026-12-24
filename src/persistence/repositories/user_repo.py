@@ -3,7 +3,7 @@ from typing import Optional, Tuple
 from sqlalchemy import select, and_
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
-from src.persistence.models import Agent, UserAgentAssociation, PromptVersion, State, AgentToolAssociation, User
+from src.persistence.models import Agent, PromptVersion, State, AgentToolAssociation, User, UserAgentAssociation
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +112,7 @@ class UserRepository:
             return None
 
 
-    async def create_user(user: User):
+    async def create_user(self, user: User):
         try:
             self.db.add(user)
             await self.db.flush()
@@ -137,22 +137,29 @@ class UserRepository:
                 user.id,
             )
             raise
-
-    async def bind_user_agent(user_agent_info: UserAgentAssociation):
+    
+    async def update_user(self, user: User) -> User:
         try:
-            self.db.add(user_agent_info)
-            await self.db.commit()
-            await self.db.refresh(user_agent_info)
-            logger.info("Binding User Agent %s", user_agent_info.id)
-            return user_agent_info
+            await self.db.flush()
+
+            logger.info("Updated user id=%s", user.id)
+            return user
+
         except IntegrityError:
-            await self.db.rollback()
-            logger.exception("Integrity error while creating agent %s", user_agent_info.id)
+            logger.exception(
+                "Integrity error updating user id=%s",
+                user.id,
+            )
             raise
-        except Exception:
-            await self.db.rollback()
-            logger.exception("Unexpected error while creating tool")
+
+        except SQLAlchemyError:
+            logger.exception(
+                "Database error updating user id=%s",
+                user.id,
+            )
             raise
+
+    
 
 # ── CLI TEST ─────────────────────────────────────────────────────────
 # docker exec -it -e PUBLIC_KEY_ID="1596842f-d9d5-472d-a504-b1c9fed5a34e" -e AGENT_ID="79e023fe-9a79-4f8c-bd55-3a9603c1af1b" gateway python3 -m src.persistence.repositories.user_repo 

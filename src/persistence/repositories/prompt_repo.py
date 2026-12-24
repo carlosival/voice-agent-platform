@@ -1,3 +1,4 @@
+import logging, uuid
 
 from typing import Optional, Union, Sequence
 
@@ -175,12 +176,12 @@ class PromptRepository:
 
     async def get_prompt_version(
         self,
-        version_id: UUIDReference,
+        version_id: uuid.UUID,
     ) -> Optional[PromptVersion]:
         """Retrieve a prompt version by ID."""
 
         stmt = select(PromptVersion).where(
-            PromptVersion.id == self._to_uuid(version_id)
+            PromptVersion.id == version_id
         )
 
         result = await self.db.execute(stmt)
@@ -189,14 +190,14 @@ class PromptRepository:
 
     async def get_versions(
         self,
-        prompt_id: UUIDReference,
+        prompt_id: uuid.UUID,
     ) -> Sequence[PromptVersion]:
         """Retrieve all versions of a prompt."""
 
         stmt = (
             select(PromptVersion)
             .where(
-                PromptVersion.prompt_id == self._to_uuid(prompt_id)
+                PromptVersion.prompt_id == prompt_id
             )
             .order_by(desc(PromptVersion.version))
         )
@@ -226,37 +227,19 @@ class PromptRepository:
 
     async def get_version_by_number(
         self,
-        prompt_id: UUIDReference,
+        prompt_id: uuid.UUID,
         version: int,
     ) -> Optional[PromptVersion]:
         """Retrieve a specific prompt version."""
 
         stmt = select(PromptVersion).where(
-            PromptVersion.prompt_id == self._to_uuid(prompt_id),
+            PromptVersion.prompt_id == prompt_id,
             PromptVersion.version == version,
         )
 
         result = await self.db.execute(stmt)
 
         return result.scalar_one_or_none()
-
-    async def create_prompt_version(self, prompt_version: PromptVersion):
-
-        """Persist a new Tool and return it with DB-generated fields populated."""
-        try:
-            self.db.add(prompt_version)
-            await self.db.commit()
-            await self.db.refresh(prompt_version)
-            logger.info("Created tool %s", prompt_version.id)
-            return prompt
-        except IntegrityError:
-            await self.db.rollback()
-            logger.exception("Integrity error while creating prompt %s", prompt_version.id)
-            raise
-        except Exception:
-            await self.db.rollback()
-            logger.exception("Unexpected error while creating tool")
-            raise
 
     async def get_prompt_for_update(
         self,
@@ -274,3 +257,9 @@ class PromptRepository:
         result = await self.db.execute(stmt)
 
         return result.scalar_one_or_none()
+
+    async def list_prompts(self) -> list[Prompt]:
+        result = await self.db.execute(
+            select(Prompt).order_by(Prompt.created_at.desc())
+        )
+        return list(result.scalars().all())

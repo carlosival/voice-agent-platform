@@ -1,9 +1,9 @@
-import uuid
+import uuid, json
 from datetime import datetime
 from typing import List, Optional
 
 from sqlalchemy import (
-    String, ForeignKey, Text, DateTime, Boolean, Index, Integer, text, func, UniqueConstraint
+    String, ForeignKey, Text, DateTime, Boolean, Index, Integer, text, func, UniqueConstraint, CheckConstraint
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 
@@ -49,9 +49,12 @@ class Agent(Base):
     )
     
     # Base configurations for the AI stack
-    llm_config: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
-    tts_config: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
-    stt_config: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    models: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    
+    # llm_config: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    # tts_config: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    # stt_config: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    # vlm_config: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     
     # Exact prompt version currently used by the agent.
     prompt_version_id: Mapped[uuid.UUID] = mapped_column(
@@ -177,9 +180,19 @@ class Tool(Base):
 
     output_schema: Mapped[dict] = mapped_column(JSONB, nullable=True, server_default=text("'{}'::jsonb"))
 
+    meta_data: Mapped[dict] = mapped_column(JSONB, nullable=True, server_default=text("'{}'::jsonb"))
+
 
 class AgentToolAssociation(Base):
     __tablename__ = "agent_tools"
+
+    __table_args__ = (
+    UniqueConstraint(
+        "agent_id",
+        "tool_id",
+        name="uq_agent_tool_association",
+    ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

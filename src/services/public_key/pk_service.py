@@ -1,6 +1,7 @@
 import logging
 from dataclasses import dataclass
 from uuid import UUID
+from typing import Optional
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
@@ -8,7 +9,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 )
 
 from src.persistence.models import UserPublicKey
-from src.repositories.pk_repo import PKRepository
+from src.persistence.repositories.pk_repo import PKRepository
 
 logger = logging.getLogger(__name__)
 
@@ -74,3 +75,55 @@ class PublicKeyService:
             public_key=public_key,
             private_key=private_key,
         )
+
+
+    async def rotate_public_key(
+        self,
+        identity_id: UUID,
+    ) -> Optional[PublicKeyCredentials]:
+        """
+        Generate a new key pair and replace the public key
+        on the existing identity record.
+
+        The identity ID, user ID and active status remain unchanged.
+        """
+        identity = await self.repository.get_public_key_by_id(
+            identity_id
+        )
+
+        if identity is None:
+            return None
+
+        public_key, private_key = self._generate_key_pair()
+
+        updated = await self.repository.update_public_key(
+            identity_id=identity_id,
+            public_key=public_key,
+        )
+
+        if updated is None:
+            return None
+
+        return self._credentials(updated, private_key)
+
+    async def set_active(
+        self,
+        identity_id: UUID,
+        is_active: bool,
+    ) -> Optional[UserPublicKey]:
+        return await self.repository.update_public_key(
+            identity_id=identity_id,
+            is_active=is_active,
+        )
+
+    async def list_user_identities(
+        self,
+        user_id: UUID,
+    ) -> list[UserPublicKey]:
+        return await self.repository.list_public_keys_by_user(user_id)
+
+    async def delete_public_key(
+        self,
+        identity_id: UUID,
+    ) -> bool:
+        return await self.repository.delete_public_key(identity_id)    

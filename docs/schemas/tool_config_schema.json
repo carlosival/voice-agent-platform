@@ -11,6 +11,10 @@
     "slug": {
       "type": "string",
       "description": "Tool Identification in the Execution Runtime"
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": true
     }
     
   },

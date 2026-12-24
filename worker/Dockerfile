@@ -18,6 +18,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Python deps
 COPY worker/requirements.txt .
 
+
+RUN pip install --user --no-cache-dir torch torchaudio \
+    --index-url https://download.pytorch.org/whl/cpu
+
 # Upgrading pip first handles large wheel extractions much more efficiently
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
@@ -27,6 +31,7 @@ COPY src/clients/ ./src/clients/
 COPY src/services/ ./src/services/
 COPY src/peer/ ./src/peer/
 COPY src/pipelines/ ./src/pipelines/ 
+COPY src/persistence/ ./src/persistence/ 
 COPY src/utils/ ./src/utils/ 
 COPY src/cli/ ./src/cli/
 COPY workflows/ ./workflows/ 

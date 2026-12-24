@@ -168,6 +168,7 @@ services:
   # 3. FastAPI — Voice pipeline + Twilio webhooks
   # ──────────────────────────────────────────────────────────────────────────
   fastapi:
+    profiles: ["dev_show_case"]
     build:
       context: .
       dockerfile: fastapi/Dockerfile

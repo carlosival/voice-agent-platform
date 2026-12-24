@@ -4,8 +4,8 @@ from typing import Any
 from uuid import UUID
 
 from src.models.user_agent_association import UserAgentAssociation
-from src.persistence.repositories.user_repo import (
-    UserRepository
+from src.persistence.repositories.user_agent_assoc_repository import (
+    UserAgentAssociationRepository
 )
 
 logger = logging.getLogger(__name__)
@@ -15,7 +15,7 @@ class AgentIdentityService:
 
     def __init__(
         self,
-        repo: UserRepository,
+        repo: UserAgentAssociationRepository,
     ):
         self.repo = repo
 
@@ -79,7 +79,7 @@ class AgentIdentityService:
         )
 
         # Persist association
-        association = await self.repo.bind_user_agent(association)
+        association = await self.repo.create(association)
 
         logger.info(
             "Agent %s bound to identity %s",

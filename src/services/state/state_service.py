@@ -4,7 +4,7 @@ from typing import Any
 from uuid import UUID
 
 from src.persistence.models import State
-from src.repositories.state_repository import StateRepository
+from src.persistence.repositories import StateRepository
 
 logger = logging.getLogger(__name__)
 

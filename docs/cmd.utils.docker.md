@@ -52,3 +52,8 @@ docker exec -it redis sh
 
 # Copy from container to host
 docker cp worker-1:/app/workflows/steps/stt/workers/stt_debug/f4429c22f75048beb7fdc0efed064c95_221frames.wav ./
+
+
+# Copy a folder and execute inside docker
+docker cp docs/examples/booking_prompt worker-1:app/booking_prompt
+docker exec -it worker-1 bash /app/booking_prompt/create_booking_prompt.sh

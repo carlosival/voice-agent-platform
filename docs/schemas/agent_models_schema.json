@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": true,
+  "$defs": {
+    "llm_config": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "engine": {
+          "type": "string"
+        },
+        "temperature": {
+          "type": "number"
+        },
+        "fallback": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/llm_config"
+          }
+        }
+      },
+      "required": [
+        "model",
+        "engine"
+      ]
+    },
+    "stt_config": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "engine": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "fallback": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/stt_config"
+          }
+        }
+      },
+      "required": [
+        "model",
+        "engine"
+      ]
+    },
+    "tts_config": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "engine": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "fallback": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tts_config"
+          }
+        },
+        "required": [
+          "model",
+          "engine"
+        ]
+      }
+    }
+  },
+  "properties": {
+    "llm_config": {
+      "$ref": "#/$defs/llm_config"
+    },
+    "stt_config": {
+      "$ref": "#/$defs/stt_config"
+    },
+    "tts_config": {
+      "$ref": "#/$defs/tts_config"
+    },
+    "required": [
+      "llm_config"
+    ]
+  }
+}

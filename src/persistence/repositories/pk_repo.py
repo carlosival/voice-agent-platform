@@ -1,4 +1,4 @@
-import logging
+import logging, uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
 from typing import Optional
@@ -10,22 +10,80 @@ class PKRepository:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def create_public_key(pk: UserPublicKey):
-        try:
-            self.db.add(pk)
-            await self.db.flush()
+    async def create_public_key(
+        self,
+        public_key: UserPublicKey,
+    ) -> UserPublicKey:
+        """Create a new identity record."""
+        self.db.add(public_key)
+        await self.db.flush()
 
-            logger.info("Created public key id=%s", pk.id)
+        logger.info("Created identity %s", public_key.id)
+        return public_key
 
-            return pk
+    async def get_public_key_by_id(
+        self,
+        identity_id: uuid.UUID,
+    ) -> Optional[UserPublicKey]:
+        result = await self.db.execute(
+            select(UserPublicKey).where(
+                UserPublicKey.id == identity_id
+            )
+        )
+        return result.scalar_one_or_none()
 
-        except IntegrityError:
-            logger.exception("Integrity error creating public key")
-            raise
+    async def list_public_keys_by_user(
+        self,
+        user_id: uuid.UUID,
+    ) -> list[UserPublicKey]:
+        result = await self.db.execute(
+            select(UserPublicKey)
+            .where(UserPublicKey.user_id == user_id)
+            .order_by(UserPublicKey.created_at.desc())
+        )
+        return list(result.scalars().all())
 
-        except SQLAlchemyError:
-            logger.exception("Database error creating public key")
-            raise
+    async def update_public_key(
+        self,
+        identity_id: uuid.UUID,
+        public_key: Optional[str] = None,
+        is_active: Optional[bool] = None,
+    ) -> Optional[UserPublicKey]:
+        """
+        Update mutable identity fields only.
+
+        identity_id and user_id are never changed.
+        """
+        identity = await self.get_public_key_by_id(identity_id)
+
+        if identity is None:
+            return None
+
+        if public_key is not None:
+            identity.public_key = public_key
+
+        if is_active is not None:
+            identity.is_active = is_active
+
+        await self.db.flush()
+
+        logger.info("Updated identity %s", identity_id)
+        return identity
+
+    async def delete_public_key(
+        self,
+        identity_id: uuid.UUID,
+    ) -> bool:
+        identity = await self.get_public_key_by_id(identity_id)
+
+        if identity is None:
+            return False
+
+        await self.db.delete(identity)
+        await self.db.flush()
+
+        logger.info("Deleted identity %s", identity_id)
+        return True
 
 
     async def check_pk(self, pk: str, client_origin: str) -> Optional[UserPublicKey]:

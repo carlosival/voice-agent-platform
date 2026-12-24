@@ -29,6 +29,7 @@ class ToolDefinition:
     description: str
     parameters: Dict[str, Any]
     output_schema: Dict[str, Any]
+    meta_data: Dict[str, Any]
     config: Dict[str, Any] = field(default_factory=dict)
 
     @property
