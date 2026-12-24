@@ -78,7 +78,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, SchemaError
 
 from src.clients.postgres_db import get_async_session
 from src.persistence.models import Tool, AgentToolAssociation
@@ -566,7 +566,7 @@ async def bind_tools_by_ids(
             agent_id=agent_id,
             tool=tool,
             config=config,
-            enabled=True,
+            enable=True,
         )
 
         associations.append(association)
@@ -626,7 +626,7 @@ async def bind_registered_tools(
             agent_id=agent_id,
             tool=tool,
             config=config,
-            enabled=True,
+            enable=True,
         )
 
         associations.append(association)
