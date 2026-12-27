@@ -1,11 +1,3 @@
-# ─────────────────────────────────────────────────────────────────────────────
-# Audio worker
-# Run as a background service
-# Listens to Redis queue for new and abandoned offers, delivers answers via Redis Streams
-# Run audio processing pipeline WEBRTC
-# No GPU needed here — all inference is delegated.
-# ─────────────────────────────────────────────────────────────────────────────
-
 FROM python:3.11-slim
 
 WORKDIR /app
@@ -16,7 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Python deps
-COPY worker/requirements.txt .
+COPY worker_admin/requirements.txt .
 
 
 RUN pip install --user --no-cache-dir torch torchaudio \
@@ -28,17 +20,21 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 # Copy the shared folder and the API gateway application
 COPY src/clients/ ./src/clients/
-COPY src/services/ ./src/services/
+COPY src/services/agent ./src/services/agent
+COPY src/services/user ./src/services/user
+COPY src/services/public_key ./src/services/public_key
+COPY src/services/tool ./src/services/tool
 COPY src/persistence/ ./src/persistence/ 
 COPY src/utils/ ./src/utils/ 
 COPY src/cli/ ./src/cli/
-COPY workflows/ ./workflows/ 
 
 
 # Worker Files
-COPY worker/worker.py .
+COPY worker_admin/admin_runner.py .
 
 
+# Debug port
+EXPOSE 5678
 
 # Updated to match the new workdir path
 #ENV PYTHONPATH="/app"
@@ -47,4 +43,4 @@ COPY worker/worker.py .
 ENV PYTHONPATH="/app"
 ENV PYTHONUNBUFFERED=1
 
-ENTRYPOINT ["python", "-m", "worker.worker"]
+ENTRYPOINT ["python", "/app/admin_runner.py"]

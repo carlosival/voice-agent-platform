@@ -53,3 +53,5 @@ jsonschema
 
 # Security
 cryptography
+
+debugpy

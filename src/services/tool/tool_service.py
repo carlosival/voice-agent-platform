@@ -3,8 +3,6 @@ from uuid import UUID
 
 from src.persistence.models import Tool, AgentToolAssociation
 from src.persistence.repositories import ToolRepository
-from workflows.utils.tools import ToolDefinition
-
 
 class ToolService:
 
@@ -20,39 +18,25 @@ class ToolService:
         registered = []
 
         for definition in custom_tools:
+            name=definition.get("name")
+            description=definition["description"]
+            input_schema=definition["input_schema"]
+            output_schema=definition.get("output_schema") or {}
+            meta_data = definition.get("meta_data",{})
+            toolkit = meta_data.get("toolkit", name)
+            slug = meta_data.get("slug")
+            config = meta_data.get("config", {})
             tool = Tool(
-                name=definition["name"],
-                description=definition["description"],
-                input_schema=definition["input_schema"],
-                output_schema=definition.get("output_schema") or {},
+                name=name,
+                description=description,
+                input_schema=input_schema,
+                output_schema=output_schema,
                 meta_data={
-                    "provider": "composio",
+                    "provider": "local",
                     "slug": slug,
-                    "toolkit": toolkit_slug.lower() if toolkit_slug else None,
-
+                    "toolkit": toolkit,
                     # JSON Schema defining the agent-specific binding config.
-                    "config": {
-                        "$schema": "https://json-schema.org/draft/2020-12/schema",
-                        "title": "Configuration Tool Configuration",
-                        "description": "Tool Configuration",
-                        "type": "object",
-                        "properties": {
-                            "provider": {
-                                "type": "string",
-                                "description": "Tool Execution Provider",
-                            },
-                            "slug": {
-                                "type": "string",
-                                "description": "Tool Identification in the Execution Runtime",
-                            },
-                            "config": {
-                                "type": "object",
-                                "additionalProperties": True,
-                            },
-                        },
-                        "required": ["provider", "slug"],
-                        "additionalProperties": True,
-                    },
+                    "config": config
                 },
             )
 

@@ -292,30 +292,71 @@ services:
       retries: 5
       start_period: 15s
 
+  admin_debug:
+    profiles: ["debug"]
+    build:
+      context: .
+      dockerfile: worker_admin/debug.Dockerfile
+    image: voice-admin:latest
+    container_name: voice-admin-debug
+    networks:
+      - ai-net
+
+    ports:
+    - "127.0.0.1:5678:5678"
+
+    environment:
+      # PostgreSQL
+      POSTGRES_URL: "postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DB}"
+      POSTGRES_HOST: ${POSTGRES_HOST}
+      POSTGRES_PORT: ${POSTGRES_PORT}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+
+      # Composio
+      COMPOSIO_API_KEY: ${COMPOSIO_API_KEY}
+
+      EXTRACTOR_LLM_KEY: ${EXTRACTOR_LLM_KEY}
+
+    entrypoint: ["python", "-m", "debugpy", "--listen", "0.0.0.0:5678", "--wait-for-client", "/app/admin_runner.py"]
+    restart: "no"
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 
   admin:
-      build:
-        context: .
-        dockerfile: worker/Dockerfile
-      image: voice-worker:latest
-      container_name: voice-admin
-      networks:
-        - ai-net
-      environment:
-        # ── PostgreSQL ──────────────────────────────────────────────
-        POSTGRES_URL: "postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DB}"
-        POSTGRES_HOST: ${POSTGRES_HOST}
-        POSTGRES_PORT: ${POSTGRES_PORT}
-        POSTGRES_USER: ${POSTGRES_USER}
-        POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-        POSTGRES_DB: ${POSTGRES_DB}
+    profiles: ["admin"]
+    build:
+      context: .
+      dockerfile: worker_admin/Dockerfile
+    image: voice-admin:latest
+    container_name: voice-admin
+    networks:
+      - ai-net
 
-        # ── Composio ────────────────────────────────────────────────
-        COMPOSIO_API_KEY: ${COMPOSIO_API_KEY}
+    environment:
+      # PostgreSQL
+      POSTGRES_URL: "postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DB}"
+      POSTGRES_HOST: ${POSTGRES_HOST}
+      POSTGRES_PORT: ${POSTGRES_PORT}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
 
-      entrypoint: ["python", "-m", "worker.worker"]
-      restart: "no"
+      # Composio
+      COMPOSIO_API_KEY: ${COMPOSIO_API_KEY}
 
+      EXTRACTOR_LLM_KEY: ${EXTRACTOR_LLM_KEY}
+
+    entrypoint: ["python", "/app/admin_runner.py"]
+    restart: "no"
+
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   worker-1:
     build:

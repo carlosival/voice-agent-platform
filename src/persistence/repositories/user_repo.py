@@ -1,8 +1,11 @@
 import logging, uuid, copy
 from typing import Optional, Tuple
+
 from sqlalchemy import select, and_
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+
 from src.persistence.models import Agent, PromptVersion, State, AgentToolAssociation, User, UserAgentAssociation
 
 logger = logging.getLogger(__name__)

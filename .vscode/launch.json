@@ -20,6 +20,22 @@
                     "remoteRoot": "/app/gateway"
                 }
             ]
+        },
+        {
+    "name": "Attach to Admin Docker",
+    "type": "debugpy",
+    "request": "attach",
+    "connect": {
+        "host": "localhost",
+        "port": 5678
+    },
+    "pathMappings": [
+        {
+            "localRoot": "${workspaceFolder}",
+            "remoteRoot": "/app"
         }
+    ],
+    "justMyCode": false
+}
     ]
 }

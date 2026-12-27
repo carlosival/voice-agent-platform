@@ -889,26 +889,16 @@ async def run(args: argparse.Namespace) -> None:
 # Entry point
 # ============================================================
 
-def main() -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
-
+async def main():
     parser = build_parser()
     args = parser.parse_args()
 
     try:
-        asyncio.run(run(args))
-
-    except ValueError as exc:
-        logger.error("%s", exc)
-        sys.exit(1)
-
+        await run(args)
     except Exception:
         logger.exception("Custom tool operation failed.")
-        sys.exit(1)
+        raise
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())
