@@ -47,6 +47,18 @@ class ToolRepository:
         )
         return result.scalar_one_or_none()
 
+    async def get_tools_by_ids(
+        self,
+        tool_ids: list[uuid.UUID],
+    ) -> list[Tool]:
+
+        result = await self.db.execute(
+            select(Tool).where(Tool.id.in_(tool_ids))
+        )
+
+        return list(result.scalars().all())
+
+
     async def get_tool_by_name(
         self,
         name: str,

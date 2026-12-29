@@ -7,18 +7,21 @@ from pathlib import Path
 
 '''
     Builder is responsable to serialize AGENT ORM object to JSON Schema Version.X
-    JSON Schema will be uses for all Workers through deps providers to Provide the ExecContext and run the workflows.
+    JSON Schema will be use in Workers through deps providers to Provide the ExecContext and run the workflows.
 '''
 
-checker = FormatChecker()
+checker = FormatChecker(formats=["date-time", "date"])
+
 original_datetime = checker.checkers["date-time"][0]
 original_date = checker.checkers["date"][0]
+
 
 @checker.checks("date-time", raises=ValueError)
 def check_datetime(value):
     if value == "now":
         return True
     return original_datetime(value)
+
 
 @checker.checks("date", raises=ValueError)
 def check_date(value):

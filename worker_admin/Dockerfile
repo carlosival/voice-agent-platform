@@ -24,6 +24,8 @@ COPY src/services/agent ./src/services/agent
 COPY src/services/user ./src/services/user
 COPY src/services/public_key ./src/services/public_key
 COPY src/services/tool ./src/services/tool
+COPY src/services/agent_identity ./src/services/agent_identity
+COPY src/services/agent_config/ ./src/services/agent_config/
 COPY src/persistence/ ./src/persistence/ 
 COPY src/utils/ ./src/utils/ 
 COPY src/cli/ ./src/cli/

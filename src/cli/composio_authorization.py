@@ -1,13 +1,13 @@
 '''
 Usage:
     # Print the link and wait for you to finish OAuth
-    python3 -m src.cli.composio_auth --toolkit googlecalendar --user-id user_123
+    python3 -m src.cli.composio_authorization --toolkit googlecalendar --user-id user_123
 
     # Just print the link
-    python3 -m src.cli.composio_auth --toolkit github --user-id user_123 --no-wait
+    python3 -m src.cli.composio_authorization --toolkit github --user-id user_123 --no-wait
 
     # With callback and alias, debug output
-    python3 -m src.cli.composio_auth --toolkit gmail --user-id user_123 --callback-url https://myapp.com/callback --alias work -v
+    python3 -m src.cli.composio_authorization --toolkit gmail --user-id user_123 --callback-url https://myapp.com/callback --alias work -v
 '''
 
 import argparse
@@ -45,7 +45,7 @@ def parse_args() -> argparse.Namespace:
 
 
 async def run(args: argparse.Namespace) -> int:
-    client = get_composio_client()
+    client = await get_composio_client()
 
     # Only pass optional args that were provided.
     kwargs: dict[str, Any] = {}

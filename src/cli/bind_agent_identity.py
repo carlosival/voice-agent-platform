@@ -32,13 +32,12 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from src.clients.database import get_async_session
-from src.repositories.user_agent_association_repository import (
+from src.clients.postgres_db import get_async_session
+from src.persistence.repositories import (
     UserAgentAssociationRepository,
 )
-from src.services.user_agent_association_service import (
-    UserAgentAssociationService,
-)
+from src.services.agent_identity.agent_identity_service import AgentIdentityService
+    
 
 logger = logging.getLogger(__name__)
 
@@ -157,9 +156,9 @@ async def run(args: argparse.Namespace) -> int:
 
             repo = UserAgentAssociationRepository(db)
 
-            service = UserAgentAssociationService(repo)
+            service = AgentIdentityService(repo)
 
-            association = await service.bind_agent(
+            association = await service.bind_agent_identity(
                 agent_id=args.agent_id,
                 user_public_key_id=args.user_public_key_id,
                 custom_config_override=custom_config_override,

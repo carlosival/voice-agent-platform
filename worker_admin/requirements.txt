@@ -48,7 +48,7 @@ arize-otel
 # Template Render
 jinja2
 
-jsonschema
+jsonschema[format]>=4.20.0,<5.0
 
 
 # Security

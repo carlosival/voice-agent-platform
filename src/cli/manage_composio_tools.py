@@ -166,13 +166,21 @@ def parse_args() -> argparse.Namespace:
     bind_toolkit.add_argument("--limit", type=int, default=1000)
 
     # Bind individual tools
+    # Bind existing database tools by UUID
     bind_tools = subparsers.add_parser(
         "bind-tools",
-        help="Register and bind individual tools to an agent.",
+        help="Bind existing database tools to an agent by UUID.",
     )
-    bind_tools.add_argument("--agent-id", type=UUID, required=True)
+
     bind_tools.add_argument(
-        "--tools",
+        "--agent-id",
+        type=UUID,
+        required=True,
+    )
+
+    bind_tools.add_argument(
+        "--tool-id",
+        type=UUID,
         nargs="+",
         required=True,
     )
@@ -194,7 +202,7 @@ async def fetch_tools(args, catalog: ComposioCatalog):
 
         return tools, toolkit
 
-    if args.command in ("register-tools", "bind-tools"):
+    if args.command == "register-tools":
         tools = await catalog.get_tools(args.tools)
         return tools, None
 
@@ -222,63 +230,99 @@ def print_tools(tools):
 
 
 async def run(args) -> int:
-    client = get_composio_client()
-    catalog = ComposioCatalog(client)
+    client = None
 
-    # Fetch Composio schemas before opening a DB transaction.
-    composio_tools, toolkit_slug = await fetch_tools(args, catalog)
+    try:
+        # Binding by database UUID does not require Composio.
+        if args.command == "bind-tools":
 
-    if not composio_tools:
-        print("No Composio tools found.")
-        return 0
+            async with get_async_session() as db:
+                async with db.begin():
+                    repository = ToolRepository(db)
+                    service = ToolService(repository)
 
-    print_tools(composio_tools)
-
-    if args.command == "search" and not args.register:
-        return 0
-
-    # Persist tools and associations in one transaction.
-    async with get_async_session() as db:
-        async with db.begin():
-            repository = ToolRepository(db)
-            service = ToolService(repository)
-
-            if args.command in (
-                "register-toolkit",
-                "register-tools",
-                "search",
-            ):
-                registered = await service.register_composio_tools(
-                    composio_tools=composio_tools,
-                    toolkit_slug=toolkit_slug,
-                )
-
-                print(
-                    f"\nSuccessfully registered {len(registered)} tools."
-                )
-
-                for tool in registered:
-                    print(f"  {tool.name} | {tool.id}")
-
-            elif args.command in ("bind-toolkit", "bind-tools"):
-                associations = await service.bind_composio_tools(
-                    agent_id=args.agent_id,
-                    composio_tools=composio_tools,
-                    toolkit_slug=toolkit_slug,
-                )
-
-                print(
-                    f"\nSuccessfully processed {len(associations)} "
-                    f"agent-tool associations."
-                )
-
-                for association in associations:
-                    print(
-                        f"  Tool ID: {association.tool_id} "
-                        f"| Association ID: {association.id}"
+                    associations = await service.bind_tools(
+                        agent_id=args.agent_id,
+                        tool_ids=args.tool_id,
                     )
 
-    return 0
+                    print(
+                        f"\nSuccessfully processed "
+                        f"{len(associations)} agent-tool associations."
+                    )
+
+                    for association in associations:
+                        print(
+                            f"  Tool ID: {association.tool_id} "
+                            f"| Association ID: {association.id}"
+                        )
+
+            return 0
+
+        # All other commands require Composio.
+        client = await get_composio_client()
+        catalog = ComposioCatalog(client)
+
+        composio_tools, toolkit_slug = await fetch_tools(
+            args,
+            catalog,
+        )
+
+        if not composio_tools:
+            print("No Composio tools found.")
+            return 0
+
+        print_tools(composio_tools)
+
+        if args.command == "search" and not args.register:
+            return 0
+
+        async with get_async_session() as db:
+            async with db.begin():
+                repository = ToolRepository(db)
+                service = ToolService(repository)
+
+                if args.command in (
+                    "register-toolkit",
+                    "register-tools",
+                    "search",
+                ):
+                    registered = await service.register_composio_tools(
+                        composio_tools=composio_tools,
+                        toolkit_slug=toolkit_slug,
+                    )
+
+                    print(
+                        f"\nSuccessfully registered "
+                        f"{len(registered)} tools."
+                    )
+
+                    for tool in registered:
+                        print(f"  {tool.name} | {tool.id}")
+
+                elif args.command == "bind-toolkit":
+                    associations = await service.bind_composio_tools(
+                        agent_id=args.agent_id,
+                        composio_tools=composio_tools,
+                        toolkit_slug=toolkit_slug,
+                    )
+
+                    print(
+                        f"\nSuccessfully processed "
+                        f"{len(associations)} agent-tool associations."
+                    )
+
+                    for association in associations:
+                        print(
+                            f"  Tool ID: {association.tool_id} "
+                            f"| Association ID: {association.id}"
+                        )
+
+        return 0
+
+    finally:
+        if client is not None:
+            await close_composio_client()
 
 
 async def main() -> int:
@@ -301,8 +345,6 @@ async def main() -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
-    finally:
-        await close_composio_client()
 
 
 if __name__ == "__main__":

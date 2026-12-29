@@ -190,10 +190,50 @@ class ToolService:
             agent_id=agent_id,
             tool_id=tool.id,
             config=config or {},
-            enable=enable
+            enabled=enable
         )
 
         return await self.repository.bind_agent_tool(association)
+
+
+    async def bind_tools(
+    self,
+    agent_id: UUID,
+    tool_ids: list[UUID],
+    enable: bool = True,
+    ) -> list[AgentToolAssociation]:
+        """Bind existing database tools to an agent by their UUIDs."""
+
+        # Remove duplicate IDs while preserving order.
+        tool_ids = list(dict.fromkeys(tool_ids))
+
+        tools = await self.repository.get_tools_by_ids(tool_ids)
+
+        tools_by_id = {tool.id: tool for tool in tools}
+
+        missing_ids = [
+            tool_id
+            for tool_id in tool_ids
+            if tool_id not in tools_by_id
+        ]
+
+        if missing_ids:
+            missing = ", ".join(str(tool_id) for tool_id in missing_ids)
+            raise ValueError(f"Tools not found in database: {missing}")
+
+        associations: list[AgentToolAssociation] = []
+
+        for tool_id in tool_ids:
+            association = await self.bind_agent_tool(
+                agent_id=agent_id,
+                tool=tools_by_id[tool_id],
+                enable=enable,
+            )
+
+            associations.append(association)
+
+        return associations
+
 
     async def bind_composio_tools(
         self,

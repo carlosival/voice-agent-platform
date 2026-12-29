@@ -3,7 +3,7 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from src.models.user_agent_association import UserAgentAssociation
+from src.persistence.models import UserAgentAssociation
 from src.persistence.repositories.user_agent_assoc_repository import (
     UserAgentAssociationRepository
 )
