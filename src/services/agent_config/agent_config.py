@@ -65,12 +65,7 @@ if __name__ == "__main__":
         print("-" * 60)
 
         
-        problems = validate_agent_config(cfg)
-        if problems:
-            print("❌ Schema problems:")
-            for p in problems:
-                print(f"   - {p}")
-            return 1
+        validate_agent_config(cfg)
         
         print("✅ Config matches the schema")
         print(f"   agent      : {cfg['meta']['name']} ({cfg['meta']['agent_id']})")

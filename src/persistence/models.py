@@ -38,8 +38,8 @@ class Agent(Base):
     __tablename__ = "agents"
     
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4, server_default=text("gen_random_uuid()"),)
-    name: Mapped[str] = mapped_column(String(100), nullable=False)
     
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
     # Internal runtime execution strategy.
     # This should not necessarily be exposed to end users.
     strategy: Mapped[str] = mapped_column(
@@ -48,8 +48,11 @@ class Agent(Base):
         server_default=text("'conversational'"),
     )
     
+    # Runtime schema of configurable variables. 
+    env_vars_schema: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+
     # Base configurations for the AI stack
-    models: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    models_schema: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     
     # llm_config: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     # tts_config: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
@@ -220,7 +223,7 @@ class AgentToolAssociation(Base):
     )
 
     # JSON Schema populate later by custom_config_override in User Agent Association
-    config: Mapped[dict] = mapped_column(
+    config_schema: Mapped[dict] = mapped_column(
         JSONB,
         nullable=False,
         server_default=text(f"'{_default_tool_config}'::jsonb"),

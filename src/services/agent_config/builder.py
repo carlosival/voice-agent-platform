@@ -2,8 +2,9 @@ import copy, re, hashlib, json
 from datetime import datetime, timezone
 from typing import Any, Optional
 from src.utils import schema_to_dict, merge_dict, deep_merge
-from jsonschema import Draft202012Validator, ValidationError, FormatChecker
+from jsonschema import Draft202012Validator, ValidationError, FormatChecker, SchemaError
 from pathlib import Path
+from uuid import UUID
 
 '''
     Builder is responsable to serialize AGENT ORM object to JSON Schema Version.X
@@ -29,26 +30,204 @@ def check_date(value):
         return True
     return original_date(value)
 
+
+# ---------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------
+
+def _as_dict(value: Any, field_name: str) -> dict:
+    if value is None:
+        return {}
+
+    if not isinstance(value, dict):
+        raise AgentConfigError(
+            f"{field_name} must be a JSON object."
+        )
+
+    return copy.deepcopy(value)
+
+
+def _json_safe(value: Any) -> Any:
+    if isinstance(value, UUID):
+        return str(value)
+
+    if isinstance(value, datetime):
+        return value.isoformat()
+
+    if isinstance(value, dict):
+        return {
+            str(key): _json_safe(item)
+            for key, item in value.items()
+        }
+
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+
+    return value
+
+
+# ---------------------------------------------------------------------
+# JSON Schema validation
+# ---------------------------------------------------------------------
+
+def validate_json_against_schema(
+    data: Any,
+    schema: dict,
+    field_name: str,
+) -> None:
+
+    if not isinstance(schema, dict):
+        raise AgentConfigError(
+            f"{field_name}: schema must be a JSON object."
+        )
+
+    try:
+        Draft202012Validator.check_schema(schema)
+
+        validator = Draft202012Validator(
+            schema,
+            format_checker=checker,
+        )
+
+        errors = sorted(
+            validator.iter_errors(data),
+            key=lambda error: list(error.absolute_path),
+        )
+
+        if errors:
+            details = []
+
+            for error in errors:
+                path = ".".join(
+                    str(part)
+                    for part in error.absolute_path
+                ) or "<root>"
+
+                details.append(
+                    f"{path}: {error.message}"
+                )
+
+            raise AgentConfigError(
+                f"Invalid {field_name}:\n"
+                + "\n".join(details)
+            )
+
+    except SchemaError as exc:
+        raise AgentConfigError(
+            f"Invalid schema for {field_name}: {exc.message}"
+        ) from exc
+
+# ---------------------------------------------------------------------
+# Tool configuration validation
+# ---------------------------------------------------------------------
+
+def validate_tool_overrides(
+    tool_overrides: dict,
+    agent_tools: list,
+) -> dict:
+    """
+    Validate user-specific tool configurations.
+
+    tool_overrides:
+        {
+            "tool_uuid": {
+                "configuration": "value"
+            }
+        }
+
+    agent_tools:
+        AgentToolAssociation ORM objects.
+
+    The schema is stored in AgentToolAssociation.config_schema.
+    The tool definition is stored in Tool.
+    """
+
+    tool_associations = {}
+
+    for association in agent_tools:
+
+        if not association.enabled:
+            continue
+
+        tool_id = str(association.tool_id)
+
+        tool_associations[tool_id] = association
+
+    validated_tools = {}
+    errors = []
+
+    for raw_tool_id, tool_config in tool_overrides.items():
+
+        # Validate and normalize UUID.
+        try:
+            tool_id = str(UUID(raw_tool_id))
+        except (ValueError, TypeError, AttributeError):
+            errors.append(
+                f"Invalid tool UUID: {raw_tool_id}"
+            )
+            continue
+
+        association = tool_associations.get(tool_id)
+
+        if association is None:
+            errors.append(
+                f"Tool {tool_id} is not associated with this agent "
+                "or is disabled."
+            )
+            continue
+
+        if association.tool is None:
+            errors.append(
+                f"Tool {tool_id}: Tool relationship is missing."
+            )
+            continue
+
+        tool = association.tool
+
+        try:
+            config = _as_dict(
+                tool_config,
+                f"Tool '{tool.name}' configuration",
+            )
+
+            config_schema = _as_dict(
+                association.config_schema,
+                f"Tool '{tool.name}' configuration schema",
+            )
+
+            validate_json_against_schema(
+                data=config,
+                schema=config_schema,
+                field_name=f"Tool '{tool.name}' configuration",
+            )
+
+            validated_tools[tool_id] = {
+                "id": tool_id,
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": copy.deepcopy(
+                    tool.input_schema or {}
+                ),
+                "output_schema": copy.deepcopy(
+                    tool.output_schema or {}
+                ),
+                "config": config,
+            }
+
+        except AgentConfigError as exc:
+            errors.append(str(exc))
+
+    if errors:
+        raise AgentConfigError(
+            "Tool configuration validation failed:\n"
+            + "\n".join(errors)
+        )
+
+    return validated_tools
+
+
 SCHEMA_VERSION = 1
 
-# The ONLY things a user override may touch. Everything else
-# (meta, access, prompt, ids, schemas) is unreachable by construction.
-OVERRIDABLE_MODEL_KEYS = {
-    "llm": {"temperature", "max_tokens", "top_p"},
-    "tts": {"speed", "voice_id"},
-    "stt": {"language"},
-}
-
-
-# key -> expected type. Anything not listed is dropped.
-OVERRIDABLE_CUSTOM_KEYS: dict[str, type] = {
-    "greeting": str,
-    "max_call_seconds": int,
-    "transfer_number": str,
-    "business_hours": dict,
-}
-
-OVERRIDABLE_TOOL_ATTRS = {"enabled", "config"}
 
 EXPECTED_ROOT_KEYS = {"schema_version", "meta", "access", "models", "prompt", "input","state", "tools","custom"}
 SECRET_HINTS = ("api_key", "apikey", "secret", "password", "token")
@@ -68,8 +247,6 @@ def _deep_merge(base: dict, override: dict) -> dict:
     return merged
 
 
-def _as_dict(value: Any) -> dict:
-    return value if isinstance(value, dict) else {}
 
 
 def _json_type_ok(value: Any, t: Any) -> bool:
@@ -91,71 +268,113 @@ def build_agent_config(assoc) -> dict[str, Any]:
     pk_id = assoc.public_key_id
     pv = agent.prompt_version
     state = pv.state
-    override = _as_dict(assoc.custom_config_override)
+    override = _as_dict(assoc.custom_config_override, "Custom configuration override")
    
+    runtime_override = _as_dict(override.get("runtime"), "Runtime configuration")
 
-    
-    # ---- state schema the LLM tracks at runtime ---------
-    dict_state = schema_to_dict(state.state_schema)
-    
-    # ---- models --------------------------------------------------------
-    models = {
-        "llm": copy.deepcopy(agent.llm_config),
-        "tts": copy.deepcopy(agent.tts_config),
-        "stt": copy.deepcopy(agent.stt_config),
-    }
-    models_patch = _as_dict(override.get("models"))
-    for kind, allowed in OVERRIDABLE_MODEL_KEYS.items():
-        patch = _as_dict(models_patch.get(kind))
-        models[kind].update({k: v for k, v in patch.items() if k in allowed})
+    # -------------------------------------------------------------
+    # Models
+    # -------------------------------------------------------------
 
-    # ---- tools ---------------------------------------------------------
-    tools_patch = _as_dict(override.get("tools"))
-    tools: dict[str, dict] = {}
-    for assoc_tool in agent.agent_tools:
-        if not assoc_tool.enabled:
+    models = _as_dict(runtime_override.get("models"), "Runtime models")
+
+    models_schema = _as_dict(agent.models_schema, "Agent models schema")
+
+    validate_json_against_schema(
+        data=models,
+        schema=models_schema,
+        field_name="Runtime models",
+    )
+    
+    # -------------------------------------------------------------
+    # Environment variables
+    # -------------------------------------------------------------
+
+    env_vars = _as_dict(
+        runtime_override.get("env_vars"),
+        "Runtime environment variables",
+    )
+
+    env_vars_schema = _as_dict(
+        agent.env_vars_schema,
+        "Agent environment variables schema",
+    )
+
+    validate_json_against_schema(
+        data=env_vars,
+        schema=env_vars_schema,
+        field_name="Runtime environment variables",
+    )
+
+
+    # -------------------------------------------------------------
+    # Tools
+    # -------------------------------------------------------------
+
+    tool_overrides = _as_dict(
+        runtime_override.get("tools"),
+        "Runtime tools",
+    )
+
+    tools = validate_tool_overrides(
+        tool_overrides=tool_overrides,
+        agent_tools=agent.agent_tools,
+    )
+
+    # -------------------------------------------------------------
+    # Check enabled tools without supplied configurations
+    # -------------------------------------------------------------
+
+    for association in agent.agent_tools:
+
+        if not association.enabled:
             continue
-        tool = assoc_tool.tool
-        if tool.name in tools:
-            raise AgentConfigError(f"Duplicate tool name on agent: {tool.name}")
 
-        patch = {
-            k: v
-            for k, v in _as_dict(tools_patch.get(tool.name)).items()
-            if k in OVERRIDABLE_TOOL_ATTRS
-        }
-        if patch.get("enabled") is False:
-            continue  # user turned it off
+        tool_id = str(association.tool_id)
 
-        config = copy.deepcopy(assoc_tool.config)
-        if isinstance(patch.get("config"), dict):
-            config = _deep_merge(config, patch["config"])
+        if tool_id not in tools:
+            raise AgentConfigError(
+                f"Enabled tool '{association.tool.name}' "
+                f"({tool_id}) has no configuration in runtime.tools."
+            )
 
-        tools[tool.name] = {
-            "id": str(tool.id),
-            "description": tool.description,
-            "parameters": copy.deepcopy(tool.input_schema),
-            "output_schema": copy.deepcopy(tool.output_schema) or {},
-            "config": config,  # runtime and settings, never sent to the LLM
-        }
-
-
-    # ---- custom --------------------------------------------------------
-    custom: dict[str, Any] = {}
-    for k, v in _as_dict(override.get("custom")).items():
-        expected = OVERRIDABLE_CUSTOM_KEYS.get(k)
-        if expected is None:
-            continue  # unknown key: ignored (or raise AgentConfigError if you prefer strict)
-        if not isinstance(v, expected) or isinstance(v, bool) and expected is int:
-            raise AgentConfigError(f"custom.{k} must be {expected.__name__}")
-        custom[k] = copy.deepcopy(v)
-
-
+    # ---- state schema the LLM tracks at runtime ---------
+    
+    state_schema = _as_dict(state.state_schema, "State Schema")
+    
+    state_init_values = schema_to_dict(state_schema)
+    
     # ---- input: values for prompt.input_schema -------------------------
-    input_patch = _as_dict(override.get("input"))
-    input_dict = schema_to_dict(agent.prompt_version.input_schema)
-    input_values = deep_merge(input_dict, input_patch)
+    input_values = _as_dict(runtime_override.get("input"), "Prompt template values")
 
+    input_schema = agent.prompt_version.input_schema
+    
+    validate_json_against_schema(
+        data=input_values,
+        schema=input_schema,
+        field_name="input",
+    )
+    
+   
+    # -----------------------------------------------------------------------
+    # Prompt and state serialization
+    # -----------------------------------------------------------------------
+
+    prompt = {
+        "id": str(pv.id),
+        "version": pv.version,
+        "template": pv.content,
+        "template_engine": pv.template_engine,
+        "strategy": pv.strategy,
+        "input_schema": input_schema,
+        "output_schema": pv.output_schema
+    }
+
+    state_config = {
+        "id": str(state.id),
+        "value": state_init_values,
+        "schema": state_schema,
+    }
 
     # ---- assemble ------------------------------------------------------
     body = {
@@ -166,17 +385,11 @@ def build_agent_config(assoc) -> dict[str, Any]:
             "allowed_domains": list(assoc.allowed_domains),
         },
         "models": models,
-        "prompt": {
-            "id": str(pv.id),
-            "version": pv.version,
-            "template": pv.content,
-            "input_schema": copy.deepcopy(pv.input_schema),
-            "output_schema": copy.deepcopy(pv.output_schema),
-        },
+        "prompt": prompt,
         "input": input_values,
-        "state": {"id": str(state.id), "value": dict_state, "schema": state.state_schema},
+        "state": state_config,
         "tools": tools,
-        "custom": custom,
+        "custom": env_vars,
     }
     config_hash = hashlib.sha256(
         json.dumps(body, sort_keys=True, default=str).encode()
@@ -196,27 +409,34 @@ def build_agent_config(assoc) -> dict[str, Any]:
 
 
 def validate_agent_config(
-    config_path: str,
-    schema_path: str = "agent_schema.json"
+    config: dict,
+    schema_path: str | None = None,
 ) -> dict:
 
-    schema = json.loads(
-        Path(schema_path).read_text(encoding="utf-8")
+    base_dir = Path(__file__).resolve().parent
+
+    schema_file = (
+        Path(schema_path)
+        if schema_path
+        else base_dir / "agent_schema.json"
     )
 
-    data = json.loads(
-        Path(config_path).read_text(encoding="utf-8")
+    if not schema_file.is_absolute():
+        schema_file = base_dir / schema_file
+
+    schema = json.loads(
+        schema_file.read_text(encoding="utf-8")
     )
 
     Draft202012Validator.check_schema(schema)
 
     validator = Draft202012Validator(
         schema,
-        format_checker=checker # This checker is customize to accept now as a valid date time format
+        format_checker=checker,
     )
 
     errors = sorted(
-        validator.iter_errors(data),
+        validator.iter_errors(config),
         key=lambda e: list(map(str, e.absolute_path))
     )
 
@@ -225,125 +445,10 @@ def validate_agent_config(
             f"{'.'.join(map(str, e.absolute_path))}: {e.message}"
             for e in errors
         ]
+
         raise ValueError(
             "Invalid agent configuration:\n" + "\n".join(details)
         )
 
-    return data
+    return config
 
-'''
-def validate_agent_config(cfg: dict) -> list[str]:
-    """Returns a list of problems. Empty list means the config is valid."""
-    errs: list[str] = []
-
-    def need(cond: bool, msg: str):
-        if not cond:
-            errs.append(msg)
-
-    # root
-    need(set(cfg) == EXPECTED_ROOT_KEYS,
-         f"root keys mismatch: extra={set(cfg) - EXPECTED_ROOT_KEYS}, missing={EXPECTED_ROOT_KEYS - set(cfg)}")
-    need(cfg.get("schema_version") == SCHEMA_VERSION, "schema_version mismatch")
-
-    # meta
-    meta = cfg.get("meta", {})
-    for k in ("agent_id", "name", "strategy", "generated_at", "config_hash"):
-        need(isinstance(meta.get(k), str) and meta[k], f"meta.{k} must be a non-empty string")
-
-    # access
-    access = cfg.get("access", {})
-    need(isinstance(access.get("tier"), str), "access.tier must be str")
-    need(isinstance(access.get("regions"), list), "access.regions must be list")
-    need(isinstance(access.get("allowed_domains"), list), "access.allowed_domains must be list")
-
-    # models
-    models = cfg.get("models", {})
-    need(set(models) == {"llm", "tts", "stt"}, "models must have exactly llm, tts, stt")
-    for kind, m in models.items():
-        need(isinstance(m, dict), f"models.{kind} must be dict")
-
-    # prompt
-    prompt = cfg.get("prompt", {})
-    need(set(prompt) == {"id", "version", "template", "input_schema", "output_schema"},
-         f"prompt keys unexpected: {set(prompt)}")
-    need(isinstance(prompt.get("version"), int), "prompt.version must be int")
-    need(isinstance(prompt.get("template"), str), "prompt.template must be str")
-
-    # state: schema of the values the LLM tracks at runtime (no values at config time)
-    state = cfg.get("state", {})
-    need(set(state) == {"fields"}, "state must have exactly: fields")
-    fields = _as_dict(state.get("fields"))
-    for name, f in fields.items():
-        need(set(f) == {"type", "description", "required"},
-             f"state.fields.{name} keys unexpected: {set(f)}")
-        need(isinstance(f.get("required"), bool), f"state.fields.{name}.required must be bool")
-
-   
-    # tools
-    for name, t in cfg.get("tools", {}).items():
-        need(set(t) == {"id", "description", "parameters", "output_schema", "config"},
-             f"tools.{name} keys unexpected: {set(t)}")
-        need(isinstance(t.get("parameters"), dict), f"tools.{name}.parameters must be dict")
-        need(isinstance(t.get("config"), dict), f"tools.{name}.config must be dict")
-
-    # custom
-    custom = cfg.get("custom", {})
-    need(isinstance(custom, dict), "custom must be dict")
-    need(set(custom) <= set(OVERRIDABLE_CUSTOM_KEYS),
-         f"custom has unknown keys: {set(custom) - set(OVERRIDABLE_CUSTOM_KEYS)}")
-
-
-    # input
-    inp = cfg.get("input", {})
-    need(isinstance(inp, dict), "input must be dict")
-    schema_props = _as_dict(_as_dict(prompt.get("input_schema")).get("properties"))
-    need(set(inp) <= set(schema_props),
-         f"input has keys not in prompt.input_schema: {set(inp) - set(schema_props)}")
-    for name in _as_dict(prompt.get("input_schema")).get("required") or []:
-        need(name in inp, f"input.{name} is required by prompt.input_schema")
-    for name, v in inp.items():
-        need(_json_type_ok(v, _as_dict(schema_props.get(name)).get("type")),
-             f"input.{name} has wrong type")
-
-    # --- every template placeholder must have an input ---
-    input_schema = _as_dict(prompt.get("input_schema"))
-    schema_props = _as_dict(input_schema.get("properties"))
-    schema_required = set(input_schema.get("required") or [])
-
-    placeholders, malformed = _template_placeholders(prompt.get("template", ""))
-
-    need(not malformed, f"template has malformed placeholders: {malformed}")
-
-    for p in sorted(placeholders):
-        need(p in schema_props,
-             f"template uses {{{{{p}}}}} but input_schema.properties has no '{p}'")
-        need(p in schema_required,
-             f"template uses {{{{{p}}}}} but '{p}' is not in input_schema.required")
-        need(p in inp,
-             f"template uses {{{{{p}}}}} but input.{p} has no value")
-
-    both = placeholders & set(fields)
-    need(not both, f"placeholders also declared as state fields: {sorted(both)}")
-
-    # secrets must not be stored in the config
-    def scan(obj, path=""):
-        if isinstance(obj, dict):
-            for k, v in obj.items():
-                if any(h in str(k).lower() for h in SECRET_HINTS) and not str(k).lower().endswith("_ref"):
-                    errs.append(f"possible secret at {path}.{k}")
-                scan(v, f"{path}.{k}")
-        elif isinstance(obj, list):
-            for i, v in enumerate(obj):
-                scan(v, f"{path}[{i}]")
-
-    scan(cfg.get("models", {}), "models")
-    scan(cfg.get("tools", {}), "tools")
-
-    # must be JSON-serializable (this is what goes to Redis)
-    try:
-        json.dumps(cfg)
-    except TypeError as e:
-        errs.append(f"not JSON-serializable: {e}")
-
-    return errs
-'''

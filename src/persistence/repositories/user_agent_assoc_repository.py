@@ -4,8 +4,13 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-from src.persistence.models import UserAgentAssociation
+from src.persistence.models import (
+    UserAgentAssociation,
+    Agent,
+    PromptVersion,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -13,6 +18,13 @@ logger = logging.getLogger(__name__)
 class UserAgentAssociationRepository:
     def __init__(self, db: AsyncSession):
         self.db = db
+
+    def _prompt_loading_options(self):
+        return (
+            selectinload(UserAgentAssociation.agent)
+            .selectinload(Agent.prompt_version)
+            .selectinload(PromptVersion.prompt)
+        )
 
     async def create(
         self,
@@ -51,7 +63,7 @@ class UserAgentAssociationRepository:
     ) -> UserAgentAssociation | None:
         stmt = select(UserAgentAssociation).where(
             UserAgentAssociation.id == association_id
-        )
+        ).options(*self._prompt_loading_options())
 
         result = await self.db.execute(stmt)
         return result.scalar_one_or_none()
@@ -64,7 +76,7 @@ class UserAgentAssociationRepository:
         stmt = select(UserAgentAssociation).where(
             UserAgentAssociation.public_key_id == public_key_id,
             UserAgentAssociation.agent_id == agent_id,
-        )
+        ).options(*self._prompt_loading_options())
 
         result = await self.db.execute(stmt)
         return result.scalar_one_or_none()
@@ -77,6 +89,7 @@ class UserAgentAssociationRepository:
             select(UserAgentAssociation)
             .where(UserAgentAssociation.public_key_id == public_key_id)
             .order_by(UserAgentAssociation.created_at.desc())
+            .options(*self._prompt_loading_options())
         )
 
         result = await self.db.execute(stmt)
@@ -90,6 +103,7 @@ class UserAgentAssociationRepository:
             select(UserAgentAssociation)
             .where(UserAgentAssociation.agent_id == agent_id)
             .order_by(UserAgentAssociation.created_at.desc())
+            .options(*self._prompt_loading_options())
         )
 
         result = await self.db.execute(stmt)
